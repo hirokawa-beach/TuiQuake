@@ -5,7 +5,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{graphics::MapMode, map::Layer};
+use crate::{
+    data::{Bulletin, INTENSITIES, Level},
+    graphics::MapMode,
+    map::Layer,
+    sound::Cue,
+};
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +33,79 @@ pub const AUTO_HISTORY_ROWS: usize = 0;
 pub const DEFAULT_HISTORY_ROWS: usize = 10;
 pub const MAX_HISTORY_ROWS: usize = 50;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EewSound {
+    #[default]
+    Off,
+    WarningOnly,
+    ForecastAndWarning,
+}
+
+impl EewSound {
+    pub const ALL: [Self; 3] = [Self::Off, Self::WarningOnly, Self::ForecastAndWarning];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "オフ",
+            Self::WarningOnly => "警報のみ",
+            Self::ForecastAndWarning => "予報と警報",
+        }
+    }
+
+    pub fn plays(self, cue: Cue) -> bool {
+        match self {
+            Self::Off => false,
+            Self::WarningOnly => cue == Cue::Warning,
+            Self::ForecastAndWarning => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastMinimum {
+    #[default]
+    #[serde(alias = "any")]
+    One,
+    Two,
+    Three,
+    #[serde(
+        alias = "five_lower",
+        alias = "five_upper",
+        alias = "six_lower",
+        alias = "six_upper",
+        alias = "seven"
+    )]
+    Four,
+}
+
+impl ForecastMinimum {
+    pub const ALL: [Self; 4] = [Self::One, Self::Two, Self::Three, Self::Four];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::One => "震度1以上",
+            Self::Two => "震度2以上",
+            Self::Three => "震度3以上",
+            Self::Four => "震度4以上",
+        }
+    }
+
+    pub fn choice_label(self) -> &'static str {
+        INTENSITIES[self as usize]
+    }
+
+    pub fn matches(self, forecast: &Bulletin) -> bool {
+        forecast
+            .maximum
+            .as_ref()
+            .and_then(Level::forecast_badge)
+            .and_then(|level| level.index())
+            .is_some_and(|index| index >= self as u8)
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -36,9 +114,10 @@ pub struct Settings {
     pub layer: Layer,
     pub station_grouping: StationGrouping,
     pub history_rows: usize,
-    // Reuse the saved terminal bell preference for the new sounds.
-    #[serde(rename = "eew_bell")]
-    pub eew_sound: bool,
+    // None also identifies settings from releases that only had a terminal bell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eew_sound: Option<EewSound>,
+    pub eew_forecast_minimum: ForecastMinimum,
 }
 
 impl Default for Settings {
@@ -49,7 +128,8 @@ impl Default for Settings {
             layer: Layer::default(),
             station_grouping: StationGrouping::default(),
             history_rows: DEFAULT_HISTORY_ROWS,
-            eew_sound: false,
+            eew_sound: None,
+            eew_forecast_minimum: ForecastMinimum::default(),
         }
     }
 }
@@ -105,6 +185,60 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thresholds_from_earlier_builds_load_within_the_new_range() {
+        for (old, expected) in [
+            ("any", ForecastMinimum::One),
+            ("five_lower", ForecastMinimum::Four),
+            ("five_upper", ForecastMinimum::Four),
+            ("six_lower", ForecastMinimum::Four),
+            ("six_upper", ForecastMinimum::Four),
+            ("seven", ForecastMinimum::Four),
+        ] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({
+                "eew_sound": "forecast_and_warning",
+                "eew_forecast_minimum": old,
+                "history_rows": 20
+            }))
+            .unwrap();
+            assert_eq!(settings.eew_forecast_minimum, expected);
+            assert_eq!(settings.eew_sound, Some(EewSound::ForecastAndWarning));
+            assert_eq!(settings.history_rows, 20);
+        }
+    }
+
+    #[test]
+    fn old_bell_settings_need_a_choice_and_explicit_off_is_remembered() {
+        for old in [
+            r#"{"map":"sixel","history_rows":20}"#,
+            r#"{"map":"sixel","history_rows":20,"eew_bell":false}"#,
+            r#"{"map":"sixel","history_rows":20,"eew_bell":true}"#,
+        ] {
+            let mut settings: Settings = serde_json::from_str(old).unwrap();
+            assert_eq!(settings.eew_sound, None);
+            assert!(settings.map == MapMode::Sixel);
+            assert_eq!(settings.history_rows, 20);
+            for mode in EewSound::ALL {
+                settings.eew_sound = Some(mode);
+                let saved = serde_json::to_vec(&settings).unwrap();
+                let loaded: Settings = serde_json::from_slice(&saved).unwrap();
+                assert_eq!(loaded.eew_sound, Some(mode));
+                assert!(loaded.map == MapMode::Sixel);
+                assert_eq!(loaded.history_rows, 20);
+            }
+        }
+    }
+
+    #[test]
+    fn notification_modes_filter_forecasts_and_warnings() {
+        assert!(!EewSound::Off.plays(Cue::Forecast));
+        assert!(!EewSound::Off.plays(Cue::Warning));
+        assert!(!EewSound::WarningOnly.plays(Cue::Forecast));
+        assert!(EewSound::WarningOnly.plays(Cue::Warning));
+        assert!(EewSound::ForecastAndWarning.plays(Cue::Forecast));
+        assert!(EewSound::ForecastAndWarning.plays(Cue::Warning));
+    }
 
     #[test]
     fn missing_layer_uses_stations_and_saved_regions_are_preserved() {

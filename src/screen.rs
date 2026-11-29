@@ -8,7 +8,7 @@ use crate::{
     map::{self, Layer, PALETTE, Rgb, View},
 };
 
-use crate::settings::{AUTO_HISTORY_ROWS, StationGrouping};
+use crate::settings::{AUTO_HISTORY_ROWS, EewSound, ForecastMinimum, StationGrouping};
 
 pub const MIN_SPLIT_WIDTH: usize = 58;
 pub const APP_NAME: &str = "TuiQuake";
@@ -1387,6 +1387,106 @@ pub fn map_picker(options: &[Map], selected: usize, display: Display) -> Frame {
     }
     Frame {
         text,
+        ..Frame::default()
+    }
+}
+
+pub fn sound_picker(
+    selected: usize,
+    minimum: ForecastMinimum,
+    save_failed: bool,
+    display: Display,
+) -> Frame {
+    let available = display.columns.saturating_sub(1);
+    let width = available.min(58);
+    let title = "EEWの通知音";
+    let mut choices = EewSound::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, mode)| {
+            let marker = if index == selected { "▸" } else { " " };
+            format!("{marker} [{}] {}", index + 1, mode.label())
+        })
+        .collect::<Vec<_>>();
+    let framed = width >= 20 && display.rows >= choices.len() + 3;
+    let mut rows = if framed {
+        let inner = width - TEXT_FRAME_MARGIN;
+        for (index, line) in choices.iter_mut().enumerate() {
+            *line = if display.colors && index == selected {
+                let mut style = String::new();
+                map::rgb(&mut style, SELECTED, true);
+                format!("{style}{}{RESET}", pad(line, inner))
+            } else {
+                fit(line, inner)
+            };
+        }
+        let height = choices.len() + 2;
+        Border::new(width, display.colors).text(choices, title, height)
+    } else if display.rows <= choices.len() {
+        let start = selected.saturating_add(1).saturating_sub(display.rows);
+        choices
+            .into_iter()
+            .skip(start)
+            .take(display.rows)
+            .map(|line| fit(&line, width))
+            .collect()
+    } else {
+        std::iter::once(title.to_owned())
+            .chain(choices)
+            .map(|line| fit(&line, width))
+            .collect()
+    };
+    let forecast_selected = EewSound::ALL[selected] == EewSound::ForecastAndWarning;
+    if forecast_selected && rows.len() < display.rows {
+        let threshold = format!("最低震度  ◂ {} ▸", minimum.label());
+        rows.push(color(&fit(&threshold, width), ACCENT, display.colors));
+    }
+    let hints: &[(&str, &str)] = if save_failed {
+        &[("Enter", "再試行"), ("Esc", "オフで続ける")]
+    } else if forecast_selected {
+        &[
+            ("↑↓", "選択"),
+            ("←→", "最低震度"),
+            ("Enter", "決定"),
+            ("F", "予報音を試聴"),
+            ("T", "警報音を試聴"),
+        ]
+    } else {
+        &[
+            ("↑↓", "選択"),
+            ("Enter", "決定"),
+            ("F", "予報音を試聴"),
+            ("T", "警報音を試聴"),
+        ]
+    };
+    if save_failed && rows.len() < display.rows {
+        let notice = fit("通知音の設定を保存できませんでした", width);
+        rows.push(color(&notice, ALERT, display.colors));
+    }
+    if width >= 12 && rows.len() < display.rows {
+        let hints = control_lines(
+            "",
+            hints,
+            Display {
+                columns: width + 1,
+                ..display
+            },
+        );
+        let remaining = display.rows - rows.len();
+        rows.extend(hints.into_iter().take(remaining));
+    }
+    if !save_failed && width >= 32 && rows.len() < display.rows {
+        rows.push(color("あとから設定で変更できます。", MUTED, display.colors));
+    }
+    let indent = " ".repeat((available - width) / 2);
+    let top = display.rows.saturating_sub(rows.len()) / 2;
+    let body = rows
+        .into_iter()
+        .map(|row| format!("{indent}{row}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Frame {
+        text: format!("{}{body}", "\n".repeat(top)),
         ..Frame::default()
     }
 }

@@ -189,14 +189,15 @@ impl Renderer {
         let mut legend = Vec::new();
         let forecast_map = b.eew && !b.eew_cancelled && view.eew_layer == map::EewLayer::Forecast;
         if b.epicenter.is_some() {
-            let label = if b.plum_assumed_hypocenter {
-                "仮定震央"
+            let marker = map::epicenter_color(b);
+            let (glyph, label) = if b.plum_assumed_hypocenter {
+                (map::plain(marker), "仮定震源")
             } else if b.eew {
-                "推定震央"
+                ('✚', "推定震央")
             } else {
-                "震央"
+                ('✚', "震央")
             };
-            legend.push(('✚', label, map::EPICENTER));
+            legend.push((glyph, label, marker));
         }
         if view.wavefront.is_some() {
             let (p, s) = if demo {
@@ -250,7 +251,7 @@ impl Renderer {
         let mut line = String::new();
         let mut used = 0;
         for (glyph, label, rgb) in legend {
-            let count = label.width() + 2;
+            let count = label.width() + glyph.width().unwrap_or(1) + 1;
             if used > 0 && used + count + 2 > width {
                 footer.push(std::mem::take(&mut line));
                 used = 0;

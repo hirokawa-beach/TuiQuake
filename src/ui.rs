@@ -28,7 +28,7 @@ use crate::{
         self, AboutInfo, Display, FeedStatus, Frame, HelpTopic, History, MIN_SPLIT_WIDTH,
         MenuNotice, Overlay, QuakeNotices, Renderer, Scene,
     },
-    settings::{DEFAULT_HISTORY_ROWS, Settings, StationGrouping},
+    settings::{DEFAULT_HISTORY_ROWS, EewSound, ForecastMinimum, Settings, StationGrouping},
     sound::{Cue, Player},
 };
 
@@ -109,6 +109,14 @@ impl Console {
 
     pub fn paint(&mut self, frame: &Frame) -> io::Result<()> {
         self.paint_layers(frame, None)
+    }
+
+    pub fn sound_settings(
+        &mut self,
+        colors: bool,
+        player: &mut Player,
+    ) -> Result<Option<Settings>> {
+        choose_sound(self, colors, &mut SettingsMenu::load(), player)
     }
 
     fn paint_layers(&mut self, frame: &Frame, overlay: Option<&Overlay>) -> io::Result<()> {
@@ -210,6 +218,74 @@ fn choose_map(
                     }
                     _ => {}
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn choose_sound(
+    console: &mut Console,
+    colors: bool,
+    settings: &mut SettingsMenu,
+    player: &mut Player,
+) -> Result<Option<Settings>> {
+    if settings.saved.eew_sound.is_some() {
+        return Ok(Some(settings.saved));
+    }
+    let mut selected = 0usize;
+    let mut minimum = 0usize;
+    let mut save_failed = false;
+    loop {
+        let mut view = display(colors, Map::Braille);
+        let overlay = console
+            .quit_confirmation
+            .open
+            .then(|| screen::quit_confirmation(view));
+        if overlay.is_some() {
+            view.colors = false;
+        }
+        console.paint_layers(
+            &screen::sound_picker(selected, ForecastMinimum::ALL[minimum], save_failed, view),
+            overlay.as_ref(),
+        )?;
+
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        match console.quit_confirmation.handle(key) {
+            QuitAction::Exit => return Ok(None),
+            QuitAction::Redraw | QuitAction::Block => continue,
+            QuitAction::Pass => {}
+        }
+        match key.code {
+            KeyCode::Up => selected = selected.saturating_sub(1),
+            KeyCode::Down => selected = (selected + 1).min(EewSound::ALL.len() - 1),
+            KeyCode::Char(digit @ '1'..='3') => selected = (digit as u8 - b'1') as usize,
+            KeyCode::Left if EewSound::ALL[selected] == EewSound::ForecastAndWarning => {
+                minimum = minimum.saturating_sub(1);
+            }
+            KeyCode::Right if EewSound::ALL[selected] == EewSound::ForecastAndWarning => {
+                minimum = (minimum + 1).min(ForecastMinimum::ALL.len() - 1);
+            }
+            KeyCode::Char('f' | 'F') => player.preview(Cue::Forecast),
+            KeyCode::Char('t' | 'T') => player.preview(Cue::Warning),
+            KeyCode::Enter => {
+                let mode = EewSound::ALL[selected];
+                if settings.save_sound(mode, ForecastMinimum::ALL[minimum]) {
+                    return Ok(Some(settings.saved));
+                }
+                save_failed = true;
+            }
+            KeyCode::Esc if save_failed => {
+                settings.notice = Some((
+                    "通知音の設定を保存できなかったため、今回はオフで開始しました",
+                    true,
+                ));
+                return Ok(Some(settings.saved));
             }
             _ => {}
         }
@@ -568,6 +644,10 @@ impl App {
         self.eew.take_sound().max(self.demo.sound.take())
     }
 
+    pub fn set_forecast_minimum(&mut self, minimum: ForecastMinimum) {
+        self.eew.forecast_minimum = minimum;
+    }
+
     fn len(&self) -> usize {
         match self.tab {
             Tab::Quake => self.reports.len(),
@@ -753,7 +833,8 @@ impl App {
                     let next = selected.saturating_add_signed(direction).min(limit);
                     if *selected != next {
                         if self.tab == Tab::Demo {
-                            self.demo.announce(Some(*selected), next);
+                            self.demo
+                                .announce(Some(*selected), next, self.eew.forecast_minimum);
                         }
                         *selected = next;
                         self.reading_start = 0;
@@ -771,7 +852,8 @@ impl App {
                     if *selected + 1 == self.demo.frames.len() {
                         *selected = 0;
                     }
-                    self.demo.announce(None, *selected);
+                    self.demo
+                        .announce(None, *selected, self.eew.forecast_minimum);
                     self.demo.next = Some(now + self.demo.delay);
                 }
             }
@@ -1020,7 +1102,8 @@ impl App {
         if self.tab == Tab::Demo && self.demo.next.is_some_and(|at| now >= at) {
             let i = &mut self.selection[Tab::Demo.index()];
             let next = (*i + 1).min(self.demo.frames.len() - 1);
-            self.demo.announce(Some(*i), next);
+            self.demo
+                .announce(Some(*i), next, self.eew.forecast_minimum);
             *i = next;
             self.demo.next = (*i + 1 < self.demo.frames.len()).then(|| now + self.demo.delay);
             changed = true;
@@ -1545,7 +1628,11 @@ pub fn run(
     } else {
         mode.supported(&capabilities).unwrap_or(Map::Braille)
     };
+    if choose_sound(&mut console, colors, &mut settings, &mut sound)?.is_none() {
+        return Ok(());
+    }
     let mut app = App::start(client, delay, national || settings.saved.national);
+    app.set_forecast_minimum(settings.saved.eew_forecast_minimum);
     app.check_for_update();
     app.layer = settings.saved.layer;
     app.station_grouping = settings.saved.station_grouping;
@@ -1592,7 +1679,7 @@ pub fn run(
             }
         }
         if let Some(cue) = app.take_eew_sound()
-            && settings.saved.eew_sound
+            && settings.saved.eew_sound.unwrap_or_default().plays(cue)
         {
             sound.play(cue);
         }

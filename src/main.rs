@@ -158,12 +158,15 @@ fn print_frame(frame: &screen::Frame) -> Result<()> {
     Ok(out.flush()?)
 }
 
-fn eew_sound_enabled(interactive: bool) -> bool {
-    interactive
-        && settings::Settings::path()
-            .as_deref()
-            .and_then(|path| settings::Settings::load(path).ok())
-            .is_some_and(|settings| settings.eew_sound)
+fn sound_settings(
+    console: Option<&mut ui::Console>,
+    colors: bool,
+    sound: &mut sound::Player,
+) -> Result<Option<settings::Settings>> {
+    match console {
+        Some(console) => console.sound_settings(colors, sound),
+        None => Ok(Some(settings::Settings::default())),
+    }
 }
 
 fn replay(
@@ -174,7 +177,6 @@ fn replay(
     interactive: bool,
 ) -> Result<()> {
     let frames = data::demo();
-    let sound_enabled = eew_sound_enabled(interactive);
     let mut sound = sound::Player::default();
     let banner = "【デモ・架空】";
     let mut console = if interactive {
@@ -182,6 +184,11 @@ fn replay(
     } else {
         None
     };
+    let Some(settings) = sound_settings(console.as_mut(), colors, &mut sound)? else {
+        return Ok(());
+    };
+    let mode = settings.eew_sound.unwrap_or_default();
+    let mut cues = sound::DemoCues::default();
     for (index, bulletin) in frames.iter().enumerate() {
         if index > 0 {
             if console.is_some() {
@@ -193,7 +200,9 @@ fn replay(
             }
         }
         let previous = index.checked_sub(1).map(|previous| &frames[previous]);
-        if sound_enabled && let Some(cue) = sound::Cue::for_demo(previous, bulletin) {
+        if let Some(cue) = cues.next(previous, bulletin, settings.eew_forecast_minimum)
+            && mode.plays(cue)
+        {
             sound.play(cue);
         }
         let label = format!(
@@ -233,9 +242,13 @@ fn watch(
     } else {
         None
     };
-    let sound_enabled = eew_sound_enabled(interactive);
     let mut sound = sound::Player::default();
+    let Some(settings) = sound_settings(console.as_mut(), colors, &mut sound)? else {
+        return Ok(());
+    };
+    let mode = settings.eew_sound.unwrap_or_default();
     let mut app = ui::App::start(client.clone(), options.delay, options.national);
+    app.set_forecast_minimum(settings.eew_forecast_minimum);
     let waiting = Bulletin {
         label: "取得待ち".into(),
         ..Bulletin::default()
@@ -247,7 +260,7 @@ fn watch(
         let now = Instant::now();
         let updated = app.update(now);
         if let Some(cue) = app.take_eew_sound()
-            && sound_enabled
+            && mode.plays(cue)
         {
             sound.play(cue);
         }

@@ -644,6 +644,50 @@ fn eew_assumed_hypocenter_replaces_magnitude_and_depth_in_each_view() {
 }
 
 #[test]
+fn plum_epicenter_is_a_hollow_circle_in_every_map_mode() {
+    let mut renderer = Renderer::new().unwrap();
+    let mut bulletin = crate::data::demo().remove(1);
+    bulletin.plum_assumed_hypocenter = true;
+    for map in [
+        Map::Braille,
+        Map::Text,
+        Map::Image(Image::Sixel((10, 20))),
+        Map::Image(Image::Kitty),
+    ] {
+        let frame = renderer.render(
+            Scene::single(&bulletin, false, "TEST"),
+            Display {
+                columns: 100,
+                rows: 30,
+                colors: false,
+                map,
+            },
+        );
+        assert!(frame.text.contains("○ 仮定震源"), "{map:?}");
+        assert!(!frame.text.contains("+ 仮定震源"), "{map:?}");
+        if !matches!(map, Map::Image(Image::Sixel(_))) {
+            assert_eq!(frame.text.matches('○').count(), 2, "{map:?}");
+        }
+        if map.image().is_some() {
+            let raster = &renderer.image_raster;
+            let top = raster
+                .pixels
+                .iter()
+                .position(|&pixel| pixel == map::ASSUMED_EPICENTER)
+                .unwrap();
+            let center = top + 5 * raster.width;
+            assert_ne!(raster.pixels[center], map::ASSUMED_EPICENTER);
+            assert_eq!(raster.pixels[center - 5], map::ASSUMED_EPICENTER);
+            assert_eq!(raster.pixels[center + 5], map::ASSUMED_EPICENTER);
+            assert_eq!(
+                raster.pixels[center + 5 * raster.width],
+                map::ASSUMED_EPICENTER
+            );
+        }
+    }
+}
+
+#[test]
 fn eew_forecast_map_uses_published_intensity_colors_and_keeps_warning_list() {
     let mut renderer = Renderer::new().unwrap();
     let bulletin = crate::data::demo().remove(1);

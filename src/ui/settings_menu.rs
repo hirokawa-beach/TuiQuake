@@ -4,7 +4,7 @@ use super::{App, Capabilities, KeyCode, Map, MapMode, Settings, Tab, View};
 use crate::{
     map::Layer,
     screen::{SettingChoice, SettingRow},
-    settings::{AUTO_HISTORY_ROWS, StationGrouping},
+    settings::{AUTO_HISTORY_ROWS, EewSound, ForecastMinimum, StationGrouping},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,17 +15,19 @@ enum Field {
     Grouping,
     History,
     Sound,
+    ForecastMinimum,
     Demo,
 }
 
 impl Field {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Map,
         Self::MapRange,
         Self::Intensity,
         Self::Grouping,
         Self::History,
         Self::Sound,
+        Self::ForecastMinimum,
         Self::Demo,
     ];
 
@@ -37,6 +39,7 @@ impl Field {
             Self::Grouping => "観測点のまとめ方",
             Self::History => "地震履歴の行数",
             Self::Sound => "EEWの通知音",
+            Self::ForecastMinimum => "予報音の最低震度",
             Self::Demo => "EEWデモ",
         }
     }
@@ -60,7 +63,12 @@ impl Field {
                 "端末の高さに合わせて表示行数を調整します。"
             }
             Self::History => "履歴を指定した行数まで表示します。",
-            Self::Sound => "初報と警報への切り替えで鳴ります。Enterで予報音、Tで警報音を試聴。",
+            Self::Sound => {
+                "予報の初報と警報の発表時に使う音を選びます。Enterで予報音、Tで警報音を試聴。"
+            }
+            Self::ForecastMinimum => {
+                "「予報と警報」のとき、推定最大震度がこの値に達すると予報音が鳴ります。"
+            }
             Self::Demo => "架空の緊急地震速報を再生できます。",
         }
     }
@@ -140,14 +148,25 @@ impl Field {
                     .collect()
             }
             Self::Demo => Vec::new(),
-            Self::Sound => [true, false]
+            Self::ForecastMinimum => ForecastMinimum::ALL
+                .into_iter()
+                .map(|eew_forecast_minimum| {
+                    Choice::new(
+                        eew_forecast_minimum.choice_label(),
+                        Settings {
+                            eew_forecast_minimum,
+                            ..current
+                        },
+                    )
+                })
+                .collect(),
+            Self::Sound => EewSound::ALL
                 .into_iter()
                 .map(|eew_sound| {
-                    let label = if eew_sound { "オン" } else { "オフ" };
                     Choice::new(
-                        label,
+                        eew_sound.label(),
                         Settings {
-                            eew_sound,
+                            eew_sound: Some(eew_sound),
                             ..current
                         },
                     )
@@ -203,6 +222,10 @@ impl SettingsMenu {
     }
 
     pub(super) fn rows(&self, capabilities: &Capabilities) -> [SettingRow; Field::ALL.len()] {
+        let current = Settings {
+            eew_sound: Some(self.saved.eew_sound.unwrap_or_default()),
+            ..self.saved
+        };
         Field::ALL.map(|field| SettingRow {
             label: field.label(),
             description: field.description(self.saved, capabilities),
@@ -212,11 +235,11 @@ impl SettingsMenu {
                 _ => None,
             },
             choices: field
-                .choices(self.saved, capabilities)
+                .choices(current, capabilities)
                 .into_iter()
                 .map(|choice| SettingChoice {
                     label: choice.label,
-                    selected: choice.value == self.saved,
+                    selected: choice.value == current,
                     supported: choice.supported,
                 })
                 .collect(),
@@ -261,10 +284,13 @@ impl SettingsMenu {
     }
 
     fn next_value(&self, key: KeyCode, capabilities: &Capabilities) -> Option<Settings> {
-        let choices = Field::ALL[self.selected].choices(self.saved, capabilities);
-        let current = choices
-            .iter()
-            .position(|choice| choice.value == self.saved)?;
+        let field = Field::ALL[self.selected];
+        let mut current = self.saved;
+        if field == Field::Sound {
+            current.eew_sound = Some(current.eew_sound.unwrap_or_default());
+        }
+        let choices = field.choices(current, capabilities);
+        let current = choices.iter().position(|choice| choice.value == current)?;
         let before = &choices[..current];
         let after = &choices[current + 1..];
         let next = match key {
@@ -273,6 +299,24 @@ impl SettingsMenu {
             _ => after.iter().chain(before).find(|choice| choice.supported),
         };
         next.map(|choice| choice.value)
+    }
+
+    pub(super) fn save_sound(&mut self, mode: EewSound, minimum: ForecastMinimum) -> bool {
+        let next = Settings {
+            eew_sound: Some(mode),
+            eew_forecast_minimum: minimum,
+            ..self.saved
+        };
+        if self
+            .path
+            .as_deref()
+            .is_some_and(|path| next.save(path).is_ok())
+        {
+            self.saved = next;
+            true
+        } else {
+            false
+        }
     }
 
     fn save(&mut self, next: Settings, app: &mut App, map: &mut Map, capabilities: &Capabilities) {
@@ -295,6 +339,7 @@ impl SettingsMenu {
                     app.reading_start = 0;
                 }
                 app.history_rows = next.history_rows;
+                app.set_forecast_minimum(next.eew_forecast_minimum);
                 self.saved = next;
                 ("保存しました", false)
             }
@@ -343,10 +388,22 @@ mod tests {
             assert!(frame.text.contains("文字 非推奨"));
             assert!(frame.text.contains("使用中  Sixel"));
             assert!(frame.text.contains("保存しました"));
-            assert!(frame.text.contains("EEWデモ"));
-            assert!(frame.text.contains("Enter 開く"));
             assert!(!frame.text.contains("保存して適用"));
             assert!(frame.text.lines().count() <= display.rows);
+
+            let end = crate::screen::settings(
+                &[],
+                &menu.rows(&capabilities),
+                Field::Demo as usize,
+                "Sixel",
+                None,
+                display,
+            );
+            assert!(end.text.contains("予報音の最低震度"));
+            assert!(end.text.contains("[1]"));
+            assert!(end.text.contains("EEWデモ"));
+            assert!(end.text.contains("Enter 開く"));
+            assert!(end.text.lines().count() <= display.rows);
         }
     }
 

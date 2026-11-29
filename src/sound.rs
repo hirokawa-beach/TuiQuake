@@ -6,7 +6,7 @@ use std::{
 
 use rodio::{Decoder, OutputStreamBuilder, Sink};
 
-use crate::data::Bulletin;
+use crate::{data::Bulletin, settings::ForecastMinimum};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cue {
@@ -15,33 +15,43 @@ pub enum Cue {
 }
 
 impl Cue {
-    pub fn for_report(report: &Bulletin) -> Self {
-        if report.has_eew_warning() {
-            Self::Warning
-        } else {
-            Self::Forecast
-        }
-    }
-
-    pub fn for_demo(previous: Option<&Bulletin>, current: &Bulletin) -> Option<Self> {
-        if !current.eew || current.eew_cancelled {
-            return None;
-        }
-        let cue = Self::for_report(current);
-        previous
-            .is_none_or(|report| {
-                !report.eew
-                    || report.eew_cancelled
-                    || cue == Self::Warning && !report.has_eew_warning()
-            })
-            .then_some(cue)
-    }
-
     fn audio(self) -> &'static [u8] {
         match self {
             Self::Forecast => include_bytes!("../data/sounds/eew_forecast.ogg"),
             Self::Warning => include_bytes!("../data/sounds/eew_warning3.ogg"),
         }
+    }
+}
+
+#[derive(Default)]
+pub struct DemoCues {
+    forecast_announced: bool,
+}
+
+impl DemoCues {
+    pub fn next(
+        &mut self,
+        previous: Option<&Bulletin>,
+        current: &Bulletin,
+        minimum: ForecastMinimum,
+    ) -> Option<Cue> {
+        let first = previous.is_none_or(|report| !report.eew || report.eew_cancelled);
+        if first {
+            self.forecast_announced = false;
+        }
+        if !current.eew || current.eew_cancelled {
+            return None;
+        }
+        if current.has_eew_warning() {
+            self.forecast_announced = true;
+            return (first || previous.is_some_and(|report| !report.has_eew_warning()))
+                .then_some(Cue::Warning);
+        }
+        if !self.forecast_announced && minimum.matches(current) {
+            self.forecast_announced = true;
+            return Some(Cue::Forecast);
+        }
+        None
     }
 }
 

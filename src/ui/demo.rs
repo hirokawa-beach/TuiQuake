@@ -1,13 +1,16 @@
 use std::time::{Duration, Instant};
 
-use crate::data::{self, Bulletin};
+use crate::{
+    data::{self, Bulletin},
+    sound::Cue,
+};
 
 pub(super) struct DemoState {
     pub(super) frames: Vec<Bulletin>,
     pub(super) hidden_areas: Vec<Vec<String>>,
     pub(super) delay: Duration,
     pub(super) next: Option<Instant>,
-    pub(super) bell: bool,
+    pub(super) sound: Option<Cue>,
     wave_elapsed: Duration,
 }
 
@@ -19,7 +22,7 @@ impl DemoState {
             frames,
             delay: delay.max(Duration::from_millis(150)),
             next: None,
-            bell: false,
+            sound: None,
             wave_elapsed: Duration::ZERO,
         }
     }
@@ -65,6 +68,6 @@ impl DemoState {
     pub(super) fn announce(&mut self, previous: Option<usize>, index: usize) {
         self.wave_elapsed = Duration::ZERO;
         let previous = previous.map(|previous| &self.frames[previous]);
-        self.bell |= data::demo_bell(previous, &self.frames[index]);
+        self.sound = self.sound.max(Cue::for_demo(previous, &self.frames[index]));
     }
 }

@@ -14,7 +14,7 @@ enum Field {
     Intensity,
     Grouping,
     History,
-    Bell,
+    Sound,
     Demo,
 }
 
@@ -25,7 +25,7 @@ impl Field {
         Self::Intensity,
         Self::Grouping,
         Self::History,
-        Self::Bell,
+        Self::Sound,
         Self::Demo,
     ];
 
@@ -36,7 +36,7 @@ impl Field {
             Self::Intensity => "起動時の震度表示",
             Self::Grouping => "観測点のまとめ方",
             Self::History => "地震履歴の行数",
-            Self::Bell => "EEWの端末ベル",
+            Self::Sound => "EEWの通知音",
             Self::Demo => "EEWデモ",
         }
     }
@@ -60,7 +60,7 @@ impl Field {
                 "端末の高さに合わせて表示行数を調整します。"
             }
             Self::History => "履歴を指定した行数まで表示します。",
-            Self::Bell => "Enterで試し鳴らし。ベルの音は端末の設定に従います。",
+            Self::Sound => "初報と警報への切り替えで鳴ります。Enterで予報音、Tで警報音を試聴。",
             Self::Demo => "架空の緊急地震速報を再生できます。",
         }
     }
@@ -140,14 +140,14 @@ impl Field {
                     .collect()
             }
             Self::Demo => Vec::new(),
-            Self::Bell => [true, false]
+            Self::Sound => [true, false]
                 .into_iter()
-                .map(|eew_bell| {
-                    let label = if eew_bell { "オン" } else { "オフ" };
+                .map(|eew_sound| {
+                    let label = if eew_sound { "オン" } else { "オフ" };
                     Choice::new(
                         label,
                         Settings {
-                            eew_bell,
+                            eew_sound,
                             ..current
                         },
                     )
@@ -207,7 +207,7 @@ impl SettingsMenu {
             label: field.label(),
             description: field.description(self.saved, capabilities),
             hint: match field {
-                Field::Bell => Some("Enter 試し鳴らし"),
+                Field::Sound => Some("Enter 予報音 / T 警報音"),
                 Field::Demo => Some("Enter 開く"),
                 _ => None,
             },
@@ -223,9 +223,14 @@ impl SettingsMenu {
         })
     }
 
-    pub(super) fn trial_key(&self, key: KeyCode) -> bool {
-        matches!(key, KeyCode::Char('t' | 'T'))
-            || (key == KeyCode::Enter && Field::ALL[self.selected] == Field::Bell)
+    pub(super) fn preview_sound(&self, key: KeyCode) -> Option<super::Cue> {
+        match key {
+            KeyCode::Enter if Field::ALL[self.selected] == Field::Sound => {
+                Some(super::Cue::Forecast)
+            }
+            KeyCode::Char('t' | 'T') => Some(super::Cue::Warning),
+            _ => None,
+        }
     }
 
     pub(super) fn handle(
@@ -419,7 +424,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Settings);
 
         assert!(menu.handle(KeyCode::End, &mut app, &mut map, &capabilities));
-        assert!(!menu.trial_key(KeyCode::Enter));
+        assert_eq!(menu.preview_sound(KeyCode::Enter), None);
         assert!(menu.handle(KeyCode::Enter, &mut app, &mut map, &capabilities));
         assert_eq!(app.tab, Tab::Demo);
         assert_eq!(app.tab.menu_tab(), Tab::Settings);

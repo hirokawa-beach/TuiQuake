@@ -29,6 +29,7 @@ use crate::{
         MenuNotice, Overlay, QuakeNotices, Renderer, Scene,
     },
     settings::{DEFAULT_HISTORY_ROWS, Settings, StationGrouping},
+    sound::{Cue, Player},
 };
 
 mod demo;
@@ -104,12 +105,6 @@ impl Console {
         out.write_all(b"\x1b[?1049h\x1b[?1007l\x1b[?25l\x1b[2J")?;
         out.flush()?;
         Ok(console)
-    }
-
-    pub fn ring(&self) -> io::Result<()> {
-        let mut output = io::stdout().lock();
-        output.write_all(b"\x07")?;
-        output.flush()
     }
 
     pub fn paint(&mut self, frame: &Frame) -> io::Result<()> {
@@ -569,10 +564,8 @@ impl App {
         }
     }
 
-    pub fn take_eew_bell(&mut self) -> bool {
-        let live = self.eew.take_bell();
-        let demo = std::mem::take(&mut self.demo.bell);
-        live || demo
+    pub fn take_eew_sound(&mut self) -> Option<Cue> {
+        self.eew.take_sound().max(self.demo.sound.take())
     }
 
     fn len(&self) -> usize {
@@ -801,7 +794,9 @@ impl App {
                     let next = if bulletin.warning { "予報" } else { "警報" };
                     bulletin.label = bulletin.label.replacen(previous, next, 1);
                     bulletin.warning = !bulletin.warning;
-                    self.demo.bell |= bulletin.warning && !bulletin.eew_cancelled;
+                    if bulletin.warning && !bulletin.eew_cancelled {
+                        self.demo.sound = Some(Cue::Warning);
+                    }
                     std::mem::swap(
                         &mut bulletin.warning_areas,
                         &mut self.demo.hidden_areas[index],
@@ -1538,6 +1533,7 @@ pub fn run(
     let mut console = Console::enter()?;
     let capabilities = graphics::detect();
     let mut settings = SettingsMenu::load();
+    let mut sound = Player::default();
     let mode = map_override.unwrap_or(settings.saved.map);
     let mut map = if mode == MapMode::Auto {
         let Some(map) = choose_map(&mut console, colors, &capabilities)? else {
@@ -1573,25 +1569,32 @@ pub fn run(
                                 key.code
                             };
                             let in_settings = app.help_scroll.is_none() && app.tab == Tab::Settings;
-                            changed |= if in_settings && settings.trial_key(code) {
-                                console.ring()?;
-                                settings.notice = Some(("端末ベルを送信しました", false));
-                                true
-                            } else if in_settings
-                                && settings.handle(code, &mut app, &mut map, &capabilities)
-                            {
-                                true
-                            } else {
-                                app.select(code, display(colors, map).width(), Instant::now())
-                            };
+                            changed |=
+                                if in_settings && let Some(cue) = settings.preview_sound(code) {
+                                    sound.preview(cue);
+                                    let notice = match cue {
+                                        Cue::Forecast => "予報音を試聴",
+                                        Cue::Warning => "警報音を試聴",
+                                    };
+                                    settings.notice = Some((notice, false));
+                                    true
+                                } else if in_settings
+                                    && settings.handle(code, &mut app, &mut map, &capabilities)
+                                {
+                                    true
+                                } else {
+                                    app.select(code, display(colors, map).width(), Instant::now())
+                                };
                         }
                     }
                 }
                 _ => {}
             }
         }
-        if app.take_eew_bell() && settings.saved.eew_bell {
-            console.ring()?;
+        if let Some(cue) = app.take_eew_sound()
+            && settings.saved.eew_sound
+        {
+            sound.play(cue);
         }
         changed |= app.refresh_live_wavefront(Instant::now());
         let mut view = display(colors, map);

@@ -108,6 +108,7 @@ Intel Macは `tuiquake-{version}-macos-x86_64.pkg`、Apple Silicon Macは `tuiqu
 <summary>インストールせずに実行ファイルを使う</summary>
 
 ダウンロードしたファイルの保存先で起動します。Linux・macOSでは実行権限を付けてから起動します。
+Linuxの単体バイナリにはALSAの共有ライブラリ `libasound.so.2` が必要です。
 
 - **Windows x86-64（PowerShell）** — `.\tuiquake-{version}-windows-x86_64.exe`
 - **Linux x86-64・ARM64** — `chmod +x ./tuiquake-{version}-linux-$(uname -m) && ./tuiquake-{version}-linux-$(uname -m)`
@@ -172,7 +173,7 @@ macOSは ~~作者が林檎信者ではないので~~ 実機確認ができてい
 - 描画方式を「自動」にすると、次の起動時に選択画面が開きます。方式を指定するとその場で切り替わります。起動時に地図をどの範囲で開くかも設定できます。
 - 震度は初期設定で観測点を震度別に表示します。都道府県別にまとめたり、地域別の表示に切り替えたりできます。
 - 地震履歴の初期値は10行です。5 / 10 / 20 / 30行、または端末の高さに合わせる「自動」を選べます。
-- EEWの端末ベルを有効にすると、初報を受信したときと警報に切り替わったときに端末へベルを送ります。設定行の `Enter` で試し鳴らしができます。音や通知の出方は端末の設定に従います。
+- 「EEWの通知音」をオンにすると、予報の初報には予報音、警報の初報と警報に切り替わったときには警報音が鳴ります。通知音の設定行で `Enter` を押すと予報音、`T` を押すと警報音を試聴できます。音声出力を開けないときは端末ベルを使います。
 
 ライブEEWの予報円を描くための発生時刻・震央・深さと基準時刻は、すべてWolfxの配信から取得します。Wolfxのサーバー時刻から地震発生後の経過時間を求め、気象庁のJMA2001走時表を使って、現在時点のP波・S波の推定波面を円で描きます。 [気象庁のJMA2001走時表](https://www.data.jma.go.jp/eqev/data/bulletin/catalog/appendix/trtime/trt_j.html)
 
@@ -227,7 +228,7 @@ Wolfxが復旧すると、元の配信へ戻ります。
 
 [Git](https://git-scm.com/install/) と **Rust 1.88以上**を用意します。バージョンは `rustc --version` で確認できます。OSのパッケージが古い場合は rustup を使ってください。 [Rustのインストール](https://rust-lang.org/tools/install/)
 
-Windows は [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)、Ubuntu は `build-essential`、macOS は Xcode Command Line Tools（`xcode-select --install`）も必要です。
+Windows は [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)、Ubuntu は `build-essential`・`pkg-config`・`libasound2-dev`、macOS は Xcode Command Line Tools（`xcode-select --install`）も必要です。
 
 ```bash
 git clone https://github.com/hirokawa-beach/TuiQuake.git

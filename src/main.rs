@@ -5,6 +5,7 @@ mod map;
 mod release;
 mod screen;
 mod settings;
+mod sound;
 mod tsunami;
 mod ui;
 
@@ -157,12 +158,12 @@ fn print_frame(frame: &screen::Frame) -> Result<()> {
     Ok(out.flush()?)
 }
 
-fn terminal_bell_enabled(interactive: bool) -> bool {
+fn eew_sound_enabled(interactive: bool) -> bool {
     interactive
         && settings::Settings::path()
             .as_deref()
             .and_then(|path| settings::Settings::load(path).ok())
-            .is_some_and(|settings| settings.eew_bell)
+            .is_some_and(|settings| settings.eew_sound)
 }
 
 fn replay(
@@ -173,7 +174,8 @@ fn replay(
     interactive: bool,
 ) -> Result<()> {
     let frames = data::demo();
-    let bell = terminal_bell_enabled(interactive);
+    let sound_enabled = eew_sound_enabled(interactive);
+    let mut sound = sound::Player::default();
     let banner = "【デモ・架空】";
     let mut console = if interactive {
         Some(ui::Console::enter()?)
@@ -191,11 +193,8 @@ fn replay(
             }
         }
         let previous = index.checked_sub(1).map(|previous| &frames[previous]);
-        if bell
-            && data::demo_bell(previous, bulletin)
-            && let Some(console) = &console
-        {
-            console.ring()?;
+        if sound_enabled && let Some(cue) = sound::Cue::for_demo(previous, bulletin) {
+            sound.play(cue);
         }
         let label = format!(
             "{banner}  {}/{}   {}",
@@ -234,7 +233,8 @@ fn watch(
     } else {
         None
     };
-    let bell = terminal_bell_enabled(interactive);
+    let sound_enabled = eew_sound_enabled(interactive);
+    let mut sound = sound::Player::default();
     let mut app = ui::App::start(client.clone(), options.delay, options.national);
     let waiting = Bulletin {
         label: "取得待ち".into(),
@@ -246,11 +246,10 @@ fn watch(
     loop {
         let now = Instant::now();
         let updated = app.update(now);
-        if app.take_eew_bell()
-            && bell
-            && let Some(console) = &console
+        if let Some(cue) = app.take_eew_sound()
+            && sound_enabled
         {
-            console.ring()?;
+            sound.play(cue);
         }
         let mut display = ui::display(colors, map);
         let resized = resize.update(&mut display, now);

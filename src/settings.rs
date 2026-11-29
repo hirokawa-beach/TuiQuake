@@ -36,7 +36,9 @@ pub struct Settings {
     pub layer: Layer,
     pub station_grouping: StationGrouping,
     pub history_rows: usize,
-    pub eew_bell: bool,
+    // Reuse the saved terminal bell preference for the new sounds.
+    #[serde(rename = "eew_bell")]
+    pub eew_sound: bool,
 }
 
 impl Default for Settings {
@@ -47,7 +49,7 @@ impl Default for Settings {
             layer: Layer::default(),
             station_grouping: StationGrouping::default(),
             history_rows: DEFAULT_HISTORY_ROWS,
-            eew_bell: false,
+            eew_sound: false,
         }
     }
 }

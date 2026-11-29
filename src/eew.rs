@@ -9,6 +9,7 @@ use chrono::DateTime;
 use crate::{
     data::{Bulletin, Provider, ServerClock, Stamp},
     map::Wavefront,
+    sound::Cue,
 };
 
 const ACTIVE_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(120);
@@ -47,7 +48,7 @@ pub struct State {
     seen: VecDeque<ReceivedEvent>,
     notice: Option<(String, bool)>,
     latest: Option<(Stamp, bool)>,
-    bell: bool,
+    sound: Option<Cue>,
 }
 
 impl State {
@@ -129,8 +130,8 @@ impl State {
         self.seen.iter().any(|event| event.id == id)
     }
 
-    pub fn take_bell(&mut self) -> bool {
-        std::mem::take(&mut self.bell)
+    pub fn take_sound(&mut self) -> Option<Cue> {
+        self.sound.take()
     }
 
     pub fn disconnect(&mut self) {
@@ -233,7 +234,7 @@ impl State {
         };
         let event = &mut self.seen[index];
         event.last = event.last.max(Some(order));
-        Self::record_event(event, &mut report, issued, &mut self.bell);
+        Self::record_event(event, &mut report, issued, &mut self.sound);
         if late_warning && let Some(active) = &mut event.active {
             let active = &mut active.bulletin;
             let changed = active.eew_warning_issued != report.eew_warning_issued
@@ -301,7 +302,7 @@ impl State {
         event: &mut ReceivedEvent,
         report: &mut Bulletin,
         issued: Stamp,
-        bell: &mut bool,
+        sound: &mut Option<Cue>,
     ) {
         if report.eew_cancelled {
             event.cancelled = true;
@@ -310,7 +311,9 @@ impl State {
         } else {
             let warned = report.has_eew_warning();
             let already_warned = event.warning_issued.is_some() || !event.warning_areas.is_empty();
-            *bell |= !event.announced || warned && !already_warned;
+            if !event.announced || warned && !already_warned {
+                *sound = (*sound).max(Some(Cue::for_report(report)));
+            }
             event.announced = true;
             if report.warning {
                 event.warning_issued = Some(
@@ -360,10 +363,10 @@ mod tests {
         assert!(state.receive(report(clock, 20), received));
         assert!(state.active().is_none());
         assert!(state.notice().unwrap().contains("時刻を待っています"));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         assert!(state.sync(clock, received));
         assert!(state.active().is_some());
-        assert!(state.take_bell());
+        assert_eq!(state.take_sound(), Some(Cue::Forecast));
         state.disconnect();
         assert!(!state.expire(received + Duration::from_secs(99)));
         assert!(state.expire(received + Duration::from_secs(100)));
@@ -381,21 +384,21 @@ mod tests {
             assert!(state.receive(report(clock, age), now));
             assert!(state.active().is_none());
             assert!(state.notice().unwrap().contains(reason));
-            assert!(!state.take_bell());
+            assert_eq!(state.take_sound(), None);
         }
     }
 
     #[test]
-    fn bells_are_deduplicated_with_one_more_on_warning_escalation() {
+    fn uses_forecast_for_first_report_and_warning_for_escalation() {
         let now = Instant::now();
         let clock = clock(now);
         let mut state = State::default();
         state.sync(clock, now);
         let mut update = report(clock, 3);
         assert!(state.receive(update.clone(), now));
-        assert!(state.take_bell());
+        assert_eq!(state.take_sound(), Some(Cue::Forecast));
         assert!(!state.receive(update.clone(), now));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         update.eew_serial = Some(2);
         update.warning = true;
         assert!(state.receive(update.clone(), now));
@@ -403,15 +406,15 @@ mod tests {
             state.warning_seconds("fixture", now + Duration::from_secs(7)),
             Some(10)
         );
-        assert!(state.take_bell());
+        assert_eq!(state.take_sound(), Some(Cue::Warning));
         update.eew_serial = Some(3);
         assert!(state.receive(update.clone(), now));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         update.eew_serial = Some(4);
         update.eew_cancelled = true;
         update.warning = false;
         assert!(state.receive(update, now));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         assert!(state.active().unwrap().eew_cancelled);
     }
 

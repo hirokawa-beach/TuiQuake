@@ -31,7 +31,7 @@
 
 ## 画面例
 
-<a href="docs/media/earthquakes-regions.png"><img src="docs/media/earthquakes-regions.png" alt="令和8年熊本地震の地域別表示。各区域の最大震度を色と数字で表示。" width="760"></a>
+<a href="docs/media/earthquakes-regions.png"><img src="docs/media/earthquakes-regions.png" alt="令和8年熊本地震の地域別表示。各区域の最大震度を色と数字で表示。" width="100%"></a>
 
 _表示している地震は過去のもの(令和8年熊本地震)です。_
 
@@ -40,7 +40,7 @@ _表示している地震は過去のもの(令和8年熊本地震)です。_
 <details>
 <summary>観測点ごとの震度を見る</summary>
 
-<a href="docs/media/earthquakes.png"><img src="docs/media/earthquakes.png" alt="令和8年熊本地震の観測点表示。震度1から7を観測した地点を色で表示。" width="760"></a>
+<a href="docs/media/earthquakes.png"><img src="docs/media/earthquakes.png" alt="令和8年熊本地震の観測点表示。震度1から7を観測した地点を色で表示。" width="100%"></a>
 
 地震タブで `V` を押すと、地域別と観測点別の表示を切り替えられます。
 

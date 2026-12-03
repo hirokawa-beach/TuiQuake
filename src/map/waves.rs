@@ -1,4 +1,6 @@
-use super::{Extent, Location, P_WAVE, Raster, S_WAVE, project, travel_times};
+use super::{
+    Extent, Location, P_WAVE, P_WAVE_OUTLINE, Raster, S_WAVE, S_WAVE_OUTLINE, project, travel_times,
+};
 
 // Constant-speed teaching model for the fictional demo.
 const EARTH_RADIUS_KM: f64 = 6371.0;
@@ -30,9 +32,12 @@ impl Raster {
         center: Location,
         wavefront: Wavefront,
         extent: Extent,
+        image_cell: Option<(usize, usize)>,
     ) {
+        let outline = image_cell.map(|(width, height)| (width.min(height) / 6).clamp(1, 3));
         let (sin_lat, cos_lat) = center.lat.to_radians().sin_cos();
-        for (radius, color) in wavefront.0.into_iter().zip([P_WAVE, S_WAVE]) {
+        let colors = [(P_WAVE, P_WAVE_OUTLINE), (S_WAVE, S_WAVE_OUTLINE)];
+        for (radius, (color, outline_color)) in wavefront.0.into_iter().zip(colors) {
             let Some(radius) = radius else {
                 continue;
             };
@@ -55,6 +60,9 @@ impl Raster {
             let mut from = point(0);
             for bearing in 1..=360 {
                 let to = point(bearing);
+                if let Some(outline) = outline {
+                    self.stroke_line(from, to, outline, outline_color);
+                }
                 self.stroke_line(from, to, 0, color);
                 from = to;
             }
@@ -78,16 +86,39 @@ mod tests {
             lat: 38.0,
         };
         let (x, y) = project(center);
-        raster.draw_wavefront(
-            center,
-            Wavefront::demo(45, 18.0),
-            Extent {
-                west: x - 2.0,
-                north: y + 2.0,
-                step: 0.01,
-            },
-        );
+        let wavefront = Wavefront::demo(45, 18.0);
+        let extent = Extent {
+            west: x - 2.0,
+            north: y + 2.0,
+            step: 0.01,
+        };
+        raster.draw_wavefront(center, wavefront, extent, None);
         assert!(raster.pixels.contains(&P_WAVE));
         assert!(raster.pixels.contains(&S_WAVE));
+        assert!(!raster.pixels.contains(&P_WAVE_OUTLINE));
+        assert!(!raster.pixels.contains(&S_WAVE_OUTLINE));
+
+        let wave_pixels = |raster: &Raster, color| {
+            raster
+                .pixels
+                .iter()
+                .filter(|&&pixel| pixel == color)
+                .count()
+        };
+        let counts = [P_WAVE, S_WAVE].map(|color| wave_pixels(&raster, color));
+        raster.pixels.fill(super::super::WARNING);
+        raster.draw_wavefront(center, wavefront, extent, Some((15, 31)));
+        assert_eq!(
+            [P_WAVE, S_WAVE].map(|color| wave_pixels(&raster, color)),
+            counts
+        );
+        for (color, outline_color) in [(P_WAVE, P_WAVE_OUTLINE), (S_WAVE, S_WAVE_OUTLINE)] {
+            let top = raster
+                .pixels
+                .iter()
+                .position(|&pixel| pixel == color)
+                .unwrap();
+            assert_eq!(raster.pixels[top - raster.width], outline_color);
+        }
     }
 }

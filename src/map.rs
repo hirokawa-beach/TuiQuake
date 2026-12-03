@@ -28,9 +28,11 @@ const TSUNAMI_MAJOR_WARNING: Color = 27;
 pub const TEXT_CELL_WIDTH: usize = 4;
 pub const TEXT_CELL_HEIGHT: usize = 8;
 pub(crate) const SHORT_INTENSITIES: [&str; 9] = ["1", "2", "3", "4", "5-", "5+", "6-", "6+", "7"];
-pub const P_WAVE: Color = 28;
-pub const S_WAVE: Color = 29;
-pub const PALETTE: [Rgb; 30] = [
+const P_WAVE_OUTLINE: Color = 28;
+const S_WAVE_OUTLINE: Color = 29;
+pub const P_WAVE: Color = 30;
+pub const S_WAVE: Color = 31;
+pub const PALETTE: [Rgb; 32] = [
     (15, 27, 42),
     (54, 91, 98),
     (36, 55, 66),
@@ -59,8 +61,10 @@ pub const PALETTE: [Rgb; 30] = [
     (255, 222, 94),
     (255, 74, 83),
     (195, 95, 255),
+    (34, 104, 150),
+    (153, 55, 111),
     (85, 213, 252),
-    (246, 104, 207),
+    (255, 155, 226),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -581,7 +585,7 @@ impl Atlas {
         }
         self.draw_base(raster, extent, colors.into_iter(), image);
         if let Some((wavefront, center)) = view.wavefront.zip(bulletin.epicenter) {
-            raster.draw_wavefront(center, wavefront, extent);
+            raster.draw_wavefront(center, wavefront, extent, image_cell);
         }
         if image && layer == Layer::Stations {
             for point in bulletin.stations.iter().rev() {
@@ -982,7 +986,7 @@ pub fn epicenter_color(bulletin: &Bulletin) -> Color {
 
 pub fn plain(color: Color) -> char {
     match color {
-        SEA => ' ',
+        SEA | P_WAVE_OUTLINE | S_WAVE_OUTLINE => ' ',
         LAND => '░',
         SURROUNDINGS => '·',
         WARNING => '█',

@@ -16,6 +16,7 @@
 ## 目次
 
 - [画面例](#画面例)
+- [v0.2.0の変更点](#v020の変更点)
 - [特長](#特長)
 - [導入方法](#導入方法)
   - [更新を確認する](#更新を確認する)
@@ -49,9 +50,21 @@ _表示している地震は過去のもの(令和8年熊本地震)です。_
 <details>
 <summary>令和8年熊本地震のEEWを再生（第24報まで）</summary>
 
-https://github.com/user-attachments/assets/9dc57404-89aa-48c5-88ef-92d079bdc0ee
+<a href="docs/media/eew-demo.mp4"><img src="docs/media/eew-demo-preview.png" alt="令和8年熊本地震の緊急地震速報。警報対象地域とP波・S波の推定波面を表示。" width="760"></a>
+
+[EEWの再生動画を開く（MP4・約32秒・音声あり）](docs/media/eew-demo.mp4)
+
+166列×46行の画面で、発表記録を第24報まで再現しています。第1報で予報音、第2報で警報音が鳴ります。
+
+[気象庁の予報記録](https://www.data.jma.go.jp/eew/data/nc/fc_hist/2026/07/20260728162718/index.html) · [気象庁の警報記録](https://www.data.jma.go.jp/eew/data/nc/pub_hist/2026/07/20260728162718/reachtime/reachtime.html)
 
 </details>
+
+## v0.2.0の変更点
+
+- EEWの通知に、予報音・警報音と端末ベルを選べるようにしました。予報通知の最低震度は1〜4で設定できます。
+- P波とS波の色を見分けやすくしました。
+- LinuxではALSAがなくても起動でき、端末ベルでEEWを通知できます。
 
 ## 特長
 
@@ -74,6 +87,7 @@ https://github.com/user-attachments/assets/9dc57404-89aa-48c5-88ef-92d079bdc0ee
 ### Linux（Ubuntu・Debian向けの .deb）
 
 64ビットOSと `libc6 2.34` 以上が必要です。Raspberry Pi OSではBookworm以降の64ビット版を使ってください。
+通常の `apt install` では、EEW通知音の再生に使うALSAライブラリも推奨パッケージとして入ります。
 
 x86-64は `tuiquake_{version}_amd64.deb`、ARM64は `tuiquake_{version}_arm64.deb` をダウンロードします。保存先のフォルダで次を実行してください。コマンドがCPUに合うファイル名を選びます。
 
@@ -108,6 +122,7 @@ Intel Macは `tuiquake-{version}-macos-x86_64.pkg`、Apple Silicon Macは `tuiqu
 <summary>インストールせずに実行ファイルを使う</summary>
 
 ダウンロードしたファイルの保存先で起動します。Linux・macOSでは実行権限を付けてから起動します。
+LinuxではALSAがなくても起動でき、EEWの通知に端末ベルを選べます。組み込み音の再生には `libasound.so.2` を使います。組み込み音を選択済みでALSAが見つからない場合や音声出力を開けない場合は、端末ベルに切り替わります。
 
 - **Windows x86-64（PowerShell）** — `.\tuiquake-{version}-windows-x86_64.exe`
 - **Linux x86-64・ARM64** — `chmod +x ./tuiquake-{version}-linux-$(uname -m) && ./tuiquake-{version}-linux-$(uname -m)`
@@ -124,7 +139,7 @@ Intel Macは `tuiquake-{version}-macos-x86_64.pkg`、Apple Silicon Macは `tuiqu
 
 配布ファイルと同じリリースの `SHA256SUMS.txt` を、同じフォルダに保存します。
 
-- **Windows（PowerShell）** — MSIなら `Get-FileHash -Algorithm SHA256 .\tuiquake-0.1.0-windows-x86_64.msi`、EXEなら `Get-FileHash -Algorithm SHA256 .\tuiquake-0.1.0-windows-x86_64.exe` を実行します。表示された値を `SHA256SUMS.txt` の同じファイル名の行と照合します。ハッシュの英字は大文字・小文字を区別しません。
+- **Windows（PowerShell）** — MSIなら `Get-FileHash -Algorithm SHA256 .\tuiquake-0.2.0-windows-x86_64.msi`、EXEなら `Get-FileHash -Algorithm SHA256 .\tuiquake-0.2.0-windows-x86_64.exe` を実行します。表示された値を `SHA256SUMS.txt` の同じファイル名の行と照合します。ハッシュの英字は大文字・小文字を区別しません。
 - **Linux** — `sha256sum --ignore-missing -c SHA256SUMS.txt`
 - **macOS** — `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`
 
@@ -172,7 +187,10 @@ macOSは ~~作者が林檎信者ではないので~~ 実機確認ができてい
 - 描画方式を「自動」にすると、次の起動時に選択画面が開きます。方式を指定するとその場で切り替わります。起動時に地図をどの範囲で開くかも設定できます。
 - 震度は初期設定で観測点を震度別に表示します。都道府県別にまとめたり、地域別の表示に切り替えたりできます。
 - 地震履歴の初期値は10行です。5 / 10 / 20 / 30行、または端末の高さに合わせる「自動」を選べます。
-- EEWの端末ベルを有効にすると、初報を受信したときと警報に切り替わったときに端末へベルを送ります。設定行の `Enter` で試し鳴らしができます。音や通知の出方は端末の設定に従います。
+- 通知音に対応したバージョンの初回起動時は、アップデートした場合も通知音を選べます。初期選択は「オフ」です。「警報のみ」と「予報と警報」は、それぞれ組み込み音と端末ベルから選べます。
+- 「予報と警報」を選ぶと、初回画面の `←` / `→` で予報通知の最低震度を1〜4から選べます。初期値は1です。通知音の種類と最低震度はあとから設定で変更できます。
+- 予報の通知は、同じ地震の推定最大震度が設定値に初めて達した報で鳴ります。警報の通知は最初に警報を受信したときに鳴り、予報通知の最低震度に左右されません。
+- 組み込み音は初回画面の `F` または設定の通知音の行の `Enter` で予報音、`T` で警報音を試聴できます。端末ベルを選択中は `T` で試聴できます。ベルが鳴るかどうかは端末の設定によります。
 
 ライブEEWの予報円を描くための発生時刻・震央・深さと基準時刻は、すべてWolfxの配信から取得します。Wolfxのサーバー時刻から地震発生後の経過時間を求め、気象庁のJMA2001走時表を使って、現在時点のP波・S波の推定波面を円で描きます。 [気象庁のJMA2001走時表](https://www.data.jma.go.jp/eqev/data/bulletin/catalog/appendix/trtime/trt_j.html)
 

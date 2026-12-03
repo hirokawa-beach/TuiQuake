@@ -1392,16 +1392,18 @@ pub fn map_picker(options: &[Map], selected: usize, display: Display) -> Frame {
 }
 
 pub fn sound_picker(
+    modes: &[EewSound],
     selected: usize,
     minimum: ForecastMinimum,
     save_failed: bool,
+    bell: bool,
     display: Display,
 ) -> Frame {
     let available = display.columns.saturating_sub(1);
     let width = available.min(58);
     let title = "EEWの通知音";
-    let mut choices = EewSound::ALL
-        .into_iter()
+    let mut choices = modes
+        .iter()
         .enumerate()
         .map(|(index, mode)| {
             let marker = if index == selected { "▸" } else { " " };
@@ -1436,28 +1438,25 @@ pub fn sound_picker(
             .map(|line| fit(&line, width))
             .collect()
     };
-    let forecast_selected = EewSound::ALL[selected] == EewSound::ForecastAndWarning;
+    let forecast_selected = modes[selected].plays(crate::sound::Cue::Forecast);
     if forecast_selected && rows.len() < display.rows {
         let threshold = format!("最低震度  ◂ {} ▸", minimum.label());
         rows.push(color(&fit(&threshold, width), ACCENT, display.colors));
     }
-    let hints: &[(&str, &str)] = if save_failed {
-        &[("Enter", "再試行"), ("Esc", "オフで続ける")]
-    } else if forecast_selected {
-        &[
-            ("↑↓", "選択"),
-            ("←→", "最低震度"),
-            ("Enter", "決定"),
-            ("F", "予報音を試聴"),
-            ("T", "警報音を試聴"),
-        ]
+    let hints = if save_failed {
+        vec![("Enter", "再試行"), ("Esc", "オフで続ける")]
     } else {
-        &[
-            ("↑↓", "選択"),
-            ("Enter", "決定"),
-            ("F", "予報音を試聴"),
-            ("T", "警報音を試聴"),
-        ]
+        let mut hints = vec![("↑↓", "選択")];
+        if forecast_selected {
+            hints.push(("←→", "最低震度"));
+        }
+        hints.push(("Enter", "決定"));
+        if bell {
+            hints.push(("T", "端末ベルを試聴"));
+        } else {
+            hints.extend([("F", "予報音を試聴"), ("T", "警報音を試聴")]);
+        }
+        hints
     };
     if save_failed && rows.len() < display.rows {
         let notice = fit("通知音の設定を保存できませんでした", width);
@@ -1466,7 +1465,7 @@ pub fn sound_picker(
     if width >= 12 && rows.len() < display.rows {
         let hints = control_lines(
             "",
-            hints,
+            &hints,
             Display {
                 columns: width + 1,
                 ..display

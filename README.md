@@ -74,6 +74,7 @@ https://github.com/user-attachments/assets/9dc57404-89aa-48c5-88ef-92d079bdc0ee
 ### Linux（Ubuntu・Debian向けの .deb）
 
 64ビットOSと `libc6 2.34` 以上が必要です。Raspberry Pi OSではBookworm以降の64ビット版を使ってください。
+通常の `apt install` では、EEW通知音の再生に使うALSAライブラリも推奨パッケージとして入ります。
 
 x86-64は `tuiquake_{version}_amd64.deb`、ARM64は `tuiquake_{version}_arm64.deb` をダウンロードします。保存先のフォルダで次を実行してください。コマンドがCPUに合うファイル名を選びます。
 
@@ -108,7 +109,7 @@ Intel Macは `tuiquake-{version}-macos-x86_64.pkg`、Apple Silicon Macは `tuiqu
 <summary>インストールせずに実行ファイルを使う</summary>
 
 ダウンロードしたファイルの保存先で起動します。Linux・macOSでは実行権限を付けてから起動します。
-Linuxの単体バイナリにはALSAの共有ライブラリ `libasound.so.2` が必要です。
+LinuxではALSAがなくても起動でき、EEWの通知に端末ベルを選べます。組み込み音の再生には `libasound.so.2` を使います。組み込み音を選択済みでALSAが見つからない場合や音声出力を開けない場合は、端末ベルに切り替わります。
 
 - **Windows x86-64（PowerShell）** — `.\tuiquake-{version}-windows-x86_64.exe`
 - **Linux x86-64・ARM64** — `chmod +x ./tuiquake-{version}-linux-$(uname -m) && ./tuiquake-{version}-linux-$(uname -m)`
@@ -173,9 +174,10 @@ macOSは ~~作者が林檎信者ではないので~~ 実機確認ができてい
 - 描画方式を「自動」にすると、次の起動時に選択画面が開きます。方式を指定するとその場で切り替わります。起動時に地図をどの範囲で開くかも設定できます。
 - 震度は初期設定で観測点を震度別に表示します。都道府県別にまとめたり、地域別の表示に切り替えたりできます。
 - 地震履歴の初期値は10行です。5 / 10 / 20 / 30行、または端末の高さに合わせる「自動」を選べます。
-- 通知音に対応したバージョンの初回起動時に、更新した方も「オフ」「警報のみ」「予報と警報」から選べます。最初は「オフ」が選択され、`F` で予報音、`T` で警報音を試聴できます。
-- 初回画面で「予報と警報」を選んだときは、`←` / `→` で予報音の最低震度を1〜4から選べます。初期値は1です。設定の「予報音の最低震度」からも変更できます。
-- 推定最大震度が設定値に初めて達した報で予報音が鳴ります。警報音は震度設定に関わらず、警報の初報や予報から警報に切り替わったときに鳴ります。通知音の設定行では `Enter` で予報音、`T` で警報音を試聴できます。音声出力を開けないときは端末ベルを使います。
+- 通知音に対応したバージョンの初回起動時は、アップデートした場合も通知音を選べます。初期選択は「オフ」です。「警報のみ」と「予報と警報」は、それぞれ組み込み音と端末ベルから選べます。
+- 「予報と警報」を選ぶと、初回画面の `←` / `→` で予報通知の最低震度を1〜4から選べます。初期値は1です。通知音の種類と最低震度はあとから設定で変更できます。
+- 予報の通知は、同じ地震の推定最大震度が設定値に初めて達した報で鳴ります。警報の通知は最初に警報を受信したときに鳴り、予報通知の最低震度に左右されません。
+- 組み込み音は初回画面の `F` または設定の通知音の行の `Enter` で予報音、`T` で警報音を試聴できます。端末ベルを選択中は `T` で試聴できます。ベルが鳴るかどうかは端末の設定によります。
 
 ライブEEWの予報円を描くための発生時刻・震央・深さと基準時刻は、すべてWolfxの配信から取得します。Wolfxのサーバー時刻から地震発生後の経過時間を求め、気象庁のJMA2001走時表を使って、現在時点のP波・S波の推定波面を円で描きます。 [気象庁のJMA2001走時表](https://www.data.jma.go.jp/eqev/data/bulletin/catalog/appendix/trtime/trt_j.html)
 
@@ -230,7 +232,7 @@ Wolfxが復旧すると、元の配信へ戻ります。
 
 [Git](https://git-scm.com/install/) と **Rust 1.88以上**を用意します。バージョンは `rustc --version` で確認できます。OSのパッケージが古い場合は rustup を使ってください。 [Rustのインストール](https://rust-lang.org/tools/install/)
 
-Windows は [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)、Ubuntu は `build-essential`・`pkg-config`・`libasound2-dev`、macOS は Xcode Command Line Tools（`xcode-select --install`）も必要です。
+Windows は [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)、Ubuntu は `build-essential`、macOS は Xcode Command Line Tools（`xcode-select --install`）も必要です。
 
 ```bash
 git clone https://github.com/hirokawa-beach/TuiQuake.git

@@ -233,10 +233,16 @@ fn choose_sound(
     if settings.saved.eew_sound.is_some() {
         return Ok(Some(settings.saved));
     }
+    let modes: Vec<_> = EewSound::ALL
+        .into_iter()
+        .filter(|mode| mode.supported(settings.embedded_sound_available))
+        .collect();
     let mut selected = 0usize;
     let mut minimum = 0usize;
     let mut save_failed = false;
     loop {
+        let mode = modes[selected];
+        let bell = mode.uses_bell() || !settings.embedded_sound_available;
         let mut view = display(colors, Map::Braille);
         let overlay = console
             .quit_confirmation
@@ -246,7 +252,14 @@ fn choose_sound(
             view.colors = false;
         }
         console.paint_layers(
-            &screen::sound_picker(selected, ForecastMinimum::ALL[minimum], save_failed, view),
+            &screen::sound_picker(
+                &modes,
+                selected,
+                ForecastMinimum::ALL[minimum],
+                save_failed,
+                bell,
+                view,
+            ),
             overlay.as_ref(),
         )?;
 
@@ -263,18 +276,19 @@ fn choose_sound(
         }
         match key.code {
             KeyCode::Up => selected = selected.saturating_sub(1),
-            KeyCode::Down => selected = (selected + 1).min(EewSound::ALL.len() - 1),
-            KeyCode::Char(digit @ '1'..='3') => selected = (digit as u8 - b'1') as usize,
-            KeyCode::Left if EewSound::ALL[selected] == EewSound::ForecastAndWarning => {
+            KeyCode::Down => selected = (selected + 1).min(modes.len() - 1),
+            KeyCode::Char(digit @ '1'..='5') if (digit as usize - '1' as usize) < modes.len() => {
+                selected = digit as usize - '1' as usize;
+            }
+            KeyCode::Left if mode.plays(Cue::Forecast) => {
                 minimum = minimum.saturating_sub(1);
             }
-            KeyCode::Right if EewSound::ALL[selected] == EewSound::ForecastAndWarning => {
+            KeyCode::Right if mode.plays(Cue::Forecast) => {
                 minimum = (minimum + 1).min(ForecastMinimum::ALL.len() - 1);
             }
-            KeyCode::Char('f' | 'F') => player.preview(Cue::Forecast),
-            KeyCode::Char('t' | 'T') => player.preview(Cue::Warning),
+            KeyCode::Char('f' | 'F') => player.preview(Cue::Forecast, bell),
+            KeyCode::Char('t' | 'T') => player.preview(Cue::Warning, bell),
             KeyCode::Enter => {
-                let mode = EewSound::ALL[selected];
                 if settings.save_sound(mode, ForecastMinimum::ALL[minimum]) {
                     return Ok(Some(settings.saved));
                 }
@@ -1658,10 +1672,12 @@ pub fn run(
                             let in_settings = app.help_scroll.is_none() && app.tab == Tab::Settings;
                             changed |=
                                 if in_settings && let Some(cue) = settings.preview_sound(code) {
-                                    sound.preview(cue);
-                                    let notice = match cue {
-                                        Cue::Forecast => "予報音を試聴",
-                                        Cue::Warning => "警報音を試聴",
+                                    let bell = settings.preview_uses_bell();
+                                    sound.preview(cue, bell);
+                                    let notice = match (bell, cue) {
+                                        (true, _) => "端末ベルを試聴",
+                                        (false, Cue::Forecast) => "予報音を試聴",
+                                        (false, Cue::Warning) => "警報音を試聴",
                                     };
                                     settings.notice = Some((notice, false));
                                     true
@@ -1678,10 +1694,8 @@ pub fn run(
                 _ => {}
             }
         }
-        if let Some(cue) = app.take_eew_sound()
-            && settings.saved.eew_sound.unwrap_or_default().plays(cue)
-        {
-            sound.play(cue);
+        if let Some(cue) = app.take_eew_sound() {
+            sound.play(settings.saved.eew_sound.unwrap_or_default(), cue);
         }
         changed |= app.refresh_live_wavefront(Instant::now());
         let mut view = display(colors, map);

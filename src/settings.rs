@@ -40,25 +40,43 @@ pub enum EewSound {
     Off,
     WarningOnly,
     ForecastAndWarning,
+    BellWarningOnly,
+    BellForecastAndWarning,
 }
 
 impl EewSound {
-    pub const ALL: [Self; 3] = [Self::Off, Self::WarningOnly, Self::ForecastAndWarning];
+    pub const ALL: [Self; 5] = [
+        Self::Off,
+        Self::WarningOnly,
+        Self::ForecastAndWarning,
+        Self::BellWarningOnly,
+        Self::BellForecastAndWarning,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "オフ",
-            Self::WarningOnly => "警報のみ",
-            Self::ForecastAndWarning => "予報と警報",
+            Self::WarningOnly => "警報のみ（組み込み音）",
+            Self::ForecastAndWarning => "予報と警報（組み込み音）",
+            Self::BellWarningOnly => "警報のみ（端末ベル）",
+            Self::BellForecastAndWarning => "予報と警報（端末ベル）",
         }
     }
 
     pub fn plays(self, cue: Cue) -> bool {
         match self {
             Self::Off => false,
-            Self::WarningOnly => cue == Cue::Warning,
-            Self::ForecastAndWarning => true,
+            Self::WarningOnly | Self::BellWarningOnly => cue == Cue::Warning,
+            Self::ForecastAndWarning | Self::BellForecastAndWarning => true,
         }
+    }
+
+    pub fn supported(self, embedded: bool) -> bool {
+        embedded || self == Self::Off || self.uses_bell()
+    }
+
+    pub fn uses_bell(self) -> bool {
+        matches!(self, Self::BellWarningOnly | Self::BellForecastAndWarning)
     }
 }
 
@@ -238,6 +256,10 @@ mod tests {
         assert!(EewSound::WarningOnly.plays(Cue::Warning));
         assert!(EewSound::ForecastAndWarning.plays(Cue::Forecast));
         assert!(EewSound::ForecastAndWarning.plays(Cue::Warning));
+        assert!(!EewSound::BellWarningOnly.plays(Cue::Forecast));
+        assert!(EewSound::BellWarningOnly.plays(Cue::Warning));
+        assert!(EewSound::BellForecastAndWarning.plays(Cue::Forecast));
+        assert!(EewSound::BellForecastAndWarning.plays(Cue::Warning));
     }
 
     #[test]

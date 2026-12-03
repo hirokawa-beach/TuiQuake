@@ -200,10 +200,8 @@ fn replay(
             }
         }
         let previous = index.checked_sub(1).map(|previous| &frames[previous]);
-        if let Some(cue) = cues.next(previous, bulletin, settings.eew_forecast_minimum)
-            && mode.plays(cue)
-        {
-            sound.play(cue);
+        if let Some(cue) = cues.next(previous, bulletin, settings.eew_forecast_minimum) {
+            sound.play(mode, cue);
         }
         let label = format!(
             "{banner}  {}/{}   {}",
@@ -259,10 +257,8 @@ fn watch(
     loop {
         let now = Instant::now();
         let updated = app.update(now);
-        if let Some(cue) = app.take_eew_sound()
-            && mode.plays(cue)
-        {
-            sound.play(cue);
+        if let Some(cue) = app.take_eew_sound() {
+            sound.play(mode, cue);
         }
         let mut display = ui::display(colors, map);
         let resized = resize.update(&mut display, now);

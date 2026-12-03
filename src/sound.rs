@@ -1,12 +1,35 @@
 use std::{
-    io::{self, Cursor, Write},
-    sync::mpsc::{self, Receiver, Sender},
+    io::{self, Write},
+    sync::mpsc::{self, Sender},
     thread,
 };
 
-use rodio::{Decoder, OutputStreamBuilder, Sink};
+use rodio::Decoder;
 
-use crate::{data::Bulletin, settings::ForecastMinimum};
+#[cfg(not(target_os = "linux"))]
+use rodio::{OutputStreamBuilder, Sink};
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
+use linux::play_requested;
+
+use crate::{
+    data::Bulletin,
+    settings::{EewSound, ForecastMinimum},
+};
+
+pub fn embedded_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::available()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Cue {
@@ -15,6 +38,10 @@ pub enum Cue {
 }
 
 impl Cue {
+    fn decode(self) -> Result<Decoder<io::Cursor<&'static [u8]>>, rodio::decoder::DecoderError> {
+        Decoder::new_vorbis(io::Cursor::new(self.audio()))
+    }
+
     fn audio(self) -> &'static [u8] {
         match self {
             Self::Forecast => include_bytes!("../data/sounds/eew_forecast.ogg"),
@@ -61,12 +88,22 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn play(&mut self, cue: Cue) {
-        self.request(cue, false);
+    pub fn play(&mut self, mode: EewSound, cue: Cue) {
+        if mode.plays(cue) {
+            if mode.uses_bell() {
+                terminal_bell();
+            } else {
+                self.request(cue, false);
+            }
+        }
     }
 
-    pub fn preview(&mut self, cue: Cue) {
-        self.request(cue, true);
+    pub fn preview(&mut self, cue: Cue, bell: bool) {
+        if bell {
+            terminal_bell();
+        } else {
+            self.request(cue, true);
+        }
     }
 
     fn request(&mut self, cue: Cue, preview: bool) {
@@ -90,7 +127,8 @@ impl Player {
     }
 }
 
-fn play_requested(receive: Receiver<(Cue, bool)>) {
+#[cfg(not(target_os = "linux"))]
+fn play_requested(receive: mpsc::Receiver<(Cue, bool)>) {
     let mut stream = None;
     let mut playing: Option<(Cue, Sink)> = None;
     while let Ok((cue, preview)) = receive.recv() {
@@ -101,7 +139,7 @@ fn play_requested(receive: Receiver<(Cue, bool)>) {
         {
             continue;
         }
-        let Ok(source) = Decoder::new_vorbis(Cursor::new(cue.audio())) else {
+        let Ok(source) = cue.decode() else {
             terminal_bell();
             continue;
         };
@@ -133,11 +171,7 @@ mod tests {
 
     #[test]
     fn both_embedded_cues_decode_to_distinct_audio() {
-        let samples = |cue: Cue| {
-            Decoder::new_vorbis(Cursor::new(cue.audio()))
-                .unwrap()
-                .collect::<Vec<_>>()
-        };
+        let samples = |cue: Cue| cue.decode().unwrap().collect::<Vec<_>>();
         let forecast = samples(Cue::Forecast);
         let warning = samples(Cue::Warning);
         assert!(forecast.iter().any(|sample| sample.abs() > 0.01));

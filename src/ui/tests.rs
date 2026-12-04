@@ -1,4 +1,28 @@
 use super::*;
+use crate::data::Client;
+
+#[test]
+fn manual_refresh_cooldown_covers_both_live_tabs() {
+    let now = Instant::now();
+    let mut app = App::new(Client::new(), Duration::from_secs(2), false);
+    let (send, requests) = mpsc::channel();
+    app.queries = Some(send);
+    app.details.requested = false;
+
+    assert!(app.select(KeyCode::Char('r'), 80, now));
+    assert_eq!(requests.try_recv().unwrap(), LiveQuery::Quakes);
+    assert!(!app.details.requested);
+
+    app.change_tab(Tab::Tsunami);
+    assert!(!app.select(KeyCode::Char('r'), 80, now + Duration::from_secs(1)));
+    assert!(requests.try_recv().is_err());
+    assert!(app.select(
+        KeyCode::Char('r'),
+        80,
+        now + data::shared::MANUAL_REFRESH_INTERVAL
+    ));
+    assert_eq!(requests.try_recv().unwrap(), LiveQuery::Tsunami);
+}
 
 #[test]
 fn expired_tsunami_reports_show_no_current_announcement_while_wolfx_is_current() {

@@ -17,8 +17,8 @@ use crossterm::{
 
 use crate::{
     data::{
-        self, Bulletin, Client, INTENSITIES, Level, LiveQuery, LiveUpdate, Provider, Report,
-        Result, ServerClock, Source, TsunamiStatus,
+        self, Bulletin, INTENSITIES, Level, LiveQuery, LiveUpdate, Provider, Report, Result,
+        ServerClock, Source, TsunamiStatus,
     },
     eew,
     graphics::{self, Capabilities, Image, KITTY_COMMAND, Map, MapMode},
@@ -491,6 +491,7 @@ enum Page {
 enum Reply {
     Details(Result<Arc<[Report]>>),
     Live(LiveUpdate),
+    SnapshotComplete,
     UpdateAvailable(Release),
     ReleasePageOpened(bool),
 }
@@ -535,6 +536,7 @@ pub struct App {
     list: Arc<[Report]>,
     details: DetailsState,
     queries: Option<Sender<LiveQuery>>,
+    manual_refresh_at: Option<Instant>,
     provider: Provider,
     connected: Option<bool>,
     last_feed_update: Option<ServerClock>,
@@ -573,6 +575,7 @@ impl App {
             list: Arc::default(),
             details: DetailsState::new(now),
             queries: None,
+            manual_refresh_at: None,
             provider: Provider::Wolfx,
             connected: None,
             last_feed_update: None,
@@ -921,16 +924,21 @@ impl App {
             KeyCode::Char('d') => return self.map_view_mut().pan(0.18, 0.0),
             KeyCode::Char('0') => self.map_view_mut().reset(),
             KeyCode::Char('r') if matches!(self.tab, Tab::Quake | Tab::Tsunami) => {
+                if self.manual_refresh_at.is_some_and(|at| {
+                    now.saturating_duration_since(at) < data::shared::MANUAL_REFRESH_INTERVAL
+                }) {
+                    return false;
+                }
                 let query = match self.tab {
                     Tab::Tsunami => LiveQuery::Tsunami,
-                    _ => {
-                        self.details.next = now;
-                        self.details.requested = true;
-                        LiveQuery::Quakes
-                    }
+                    _ => LiveQuery::Quakes,
                 };
-                if let Some(sender) = &self.queries {
-                    let _ = sender.send(query);
+                if self
+                    .queries
+                    .as_ref()
+                    .is_some_and(|sender| sender.send(query).is_ok())
+                {
+                    self.manual_refresh_at = Some(now);
                 }
             }
             _ => return false,
@@ -965,7 +973,11 @@ impl App {
         } else {
             None
         };
-        while let Ok(message) = self.incoming.try_recv() {
+        let mut snapshot = std::collections::VecDeque::new();
+        while let Some(message) = snapshot
+            .pop_front()
+            .or_else(|| self.incoming.try_recv().ok())
+        {
             match message {
                 Reply::UpdateAvailable(release) => {
                     self.release = Some(release);
@@ -1034,6 +1046,17 @@ impl App {
                     eew_changed |= self.eew.receive(report, now)
                 }
                 Reply::Live(LiveUpdate::EewInvalid(reason)) => changed |= self.eew.invalid(&reason),
+                Reply::Live(LiveUpdate::Snapshot(updates)) => {
+                    snapshot.extend(updates.into_iter().map(Reply::Live));
+                    snapshot.push_back(Reply::SnapshotComplete);
+                }
+                Reply::SnapshotComplete => {
+                    self.eew.take_sound();
+                }
+                Reply::Live(LiveUpdate::ManualQuakeRefresh) => {
+                    self.details.next = now;
+                    self.details.requested = true;
+                }
                 Reply::Live(LiveUpdate::Quakes(list)) => {
                     self.list = list;
                     self.history_error = None;
@@ -1493,7 +1516,7 @@ impl App {
         Ok(draw(frame)?)
     }
 
-    fn quake_notices(&self) -> QuakeNotices {
+    fn quake_notices(&self) -> QuakeNotices<'_> {
         let Some(report) = self.reports.get(self.selection[Tab::Quake.index()]) else {
             return QuakeNotices::default();
         };
@@ -1504,7 +1527,7 @@ impl App {
             .state
             .verified(self.provider)
             .and_then(|tsunami| tsunami.notice_for(&report.id))
-            .or(report.bulletin.tsunami_notice);
+            .or(report.bulletin.tsunami_notice.as_deref());
         QuakeNotices { eew, tsunami }
     }
 
@@ -1620,7 +1643,7 @@ impl ResizeRedraw {
 }
 
 pub fn run(
-    client: Client,
+    client: impl Source + 'static,
     renderer: &mut Renderer,
     colors: bool,
     map_override: Option<MapMode>,

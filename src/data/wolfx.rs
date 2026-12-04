@@ -400,7 +400,7 @@ pub(super) fn read_tsunami(packet: &Value) -> Result<Tsunami> {
     Ok(Tsunami {
         provider: Provider::Wolfx,
         status,
-        event_notice,
+        event_notice: event_notice.map(str::to_owned),
         event_ids: entries(&packet["report"]["eventIds"])
             .filter_map(Value::as_str)
             .map(str::to_owned)

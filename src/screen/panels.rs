@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn earthquake_summary(
     b: &Bulletin,
-    notices: QuakeNotices,
+    notices: QuakeNotices<'_>,
     width: usize,
     rows: usize,
     ansi: bool,

@@ -28,7 +28,8 @@ use crate::{
         self, AboutInfo, Display, FeedStatus, Frame, HelpTopic, History, MIN_SPLIT_WIDTH,
         MenuNotice, Overlay, QuakeNotices, Renderer, Scene,
     },
-    settings::{DEFAULT_HISTORY_ROWS, Settings, StationGrouping},
+    settings::{DEFAULT_HISTORY_ROWS, EewSound, ForecastMinimum, Settings, StationGrouping},
+    sound::{Cue, Player},
 };
 
 mod demo;
@@ -106,14 +107,16 @@ impl Console {
         Ok(console)
     }
 
-    pub fn ring(&self) -> io::Result<()> {
-        let mut output = io::stdout().lock();
-        output.write_all(b"\x07")?;
-        output.flush()
-    }
-
     pub fn paint(&mut self, frame: &Frame) -> io::Result<()> {
         self.paint_layers(frame, None)
+    }
+
+    pub fn sound_settings(
+        &mut self,
+        colors: bool,
+        player: &mut Player,
+    ) -> Result<Option<Settings>> {
+        choose_sound(self, colors, &mut SettingsMenu::load(), player)
     }
 
     fn paint_layers(&mut self, frame: &Frame, overlay: Option<&Overlay>) -> io::Result<()> {
@@ -215,6 +218,88 @@ fn choose_map(
                     }
                     _ => {}
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn choose_sound(
+    console: &mut Console,
+    colors: bool,
+    settings: &mut SettingsMenu,
+    player: &mut Player,
+) -> Result<Option<Settings>> {
+    if settings.saved.eew_sound.is_some() {
+        return Ok(Some(settings.saved));
+    }
+    let modes: Vec<_> = EewSound::ALL
+        .into_iter()
+        .filter(|mode| mode.supported(settings.embedded_sound_available))
+        .collect();
+    let mut selected = 0usize;
+    let mut minimum = 0usize;
+    let mut save_failed = false;
+    loop {
+        let mode = modes[selected];
+        let bell = mode.uses_bell() || !settings.embedded_sound_available;
+        let mut view = display(colors, Map::Braille);
+        let overlay = console
+            .quit_confirmation
+            .open
+            .then(|| screen::quit_confirmation(view));
+        if overlay.is_some() {
+            view.colors = false;
+        }
+        console.paint_layers(
+            &screen::sound_picker(
+                &modes,
+                selected,
+                ForecastMinimum::ALL[minimum],
+                save_failed,
+                bell,
+                view,
+            ),
+            overlay.as_ref(),
+        )?;
+
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        match console.quit_confirmation.handle(key) {
+            QuitAction::Exit => return Ok(None),
+            QuitAction::Redraw | QuitAction::Block => continue,
+            QuitAction::Pass => {}
+        }
+        match key.code {
+            KeyCode::Up => selected = selected.saturating_sub(1),
+            KeyCode::Down => selected = (selected + 1).min(modes.len() - 1),
+            KeyCode::Char(digit @ '1'..='5') if (digit as usize - '1' as usize) < modes.len() => {
+                selected = digit as usize - '1' as usize;
+            }
+            KeyCode::Left if mode.plays(Cue::Forecast) => {
+                minimum = minimum.saturating_sub(1);
+            }
+            KeyCode::Right if mode.plays(Cue::Forecast) => {
+                minimum = (minimum + 1).min(ForecastMinimum::ALL.len() - 1);
+            }
+            KeyCode::Char('f' | 'F') => player.preview(Cue::Forecast, bell),
+            KeyCode::Char('t' | 'T') => player.preview(Cue::Warning, bell),
+            KeyCode::Enter => {
+                if settings.save_sound(mode, ForecastMinimum::ALL[minimum]) {
+                    return Ok(Some(settings.saved));
+                }
+                save_failed = true;
+            }
+            KeyCode::Esc if save_failed => {
+                settings.notice = Some((
+                    "通知音の設定を保存できなかったため、今回はオフで開始しました",
+                    true,
+                ));
+                return Ok(Some(settings.saved));
             }
             _ => {}
         }
@@ -569,10 +654,12 @@ impl App {
         }
     }
 
-    pub fn take_eew_bell(&mut self) -> bool {
-        let live = self.eew.take_bell();
-        let demo = std::mem::take(&mut self.demo.bell);
-        live || demo
+    pub fn take_eew_sound(&mut self) -> Option<Cue> {
+        self.eew.take_sound().max(self.demo.sound.take())
+    }
+
+    pub fn set_forecast_minimum(&mut self, minimum: ForecastMinimum) {
+        self.eew.forecast_minimum = minimum;
     }
 
     fn len(&self) -> usize {
@@ -760,7 +847,8 @@ impl App {
                     let next = selected.saturating_add_signed(direction).min(limit);
                     if *selected != next {
                         if self.tab == Tab::Demo {
-                            self.demo.announce(Some(*selected), next);
+                            self.demo
+                                .announce(Some(*selected), next, self.eew.forecast_minimum);
                         }
                         *selected = next;
                         self.reading_start = 0;
@@ -778,7 +866,8 @@ impl App {
                     if *selected + 1 == self.demo.frames.len() {
                         *selected = 0;
                     }
-                    self.demo.announce(None, *selected);
+                    self.demo
+                        .announce(None, *selected, self.eew.forecast_minimum);
                     self.demo.next = Some(now + self.demo.delay);
                 }
             }
@@ -801,7 +890,9 @@ impl App {
                     let next = if bulletin.warning { "予報" } else { "警報" };
                     bulletin.label = bulletin.label.replacen(previous, next, 1);
                     bulletin.warning = !bulletin.warning;
-                    self.demo.bell |= bulletin.warning && !bulletin.eew_cancelled;
+                    if bulletin.warning && !bulletin.eew_cancelled {
+                        self.demo.sound = Some(Cue::Warning);
+                    }
                     std::mem::swap(
                         &mut bulletin.warning_areas,
                         &mut self.demo.hidden_areas[index],
@@ -1025,7 +1116,8 @@ impl App {
         if self.tab == Tab::Demo && self.demo.next.is_some_and(|at| now >= at) {
             let i = &mut self.selection[Tab::Demo.index()];
             let next = (*i + 1).min(self.demo.frames.len() - 1);
-            self.demo.announce(Some(*i), next);
+            self.demo
+                .announce(Some(*i), next, self.eew.forecast_minimum);
             *i = next;
             self.demo.next = (*i + 1 < self.demo.frames.len()).then(|| now + self.demo.delay);
             changed = true;
@@ -1538,6 +1630,7 @@ pub fn run(
     let mut console = Console::enter()?;
     let capabilities = graphics::detect();
     let mut settings = SettingsMenu::load();
+    let mut sound = Player::default();
     let mode = map_override.unwrap_or(settings.saved.map);
     let mut map = if mode == MapMode::Auto {
         let Some(map) = choose_map(&mut console, colors, &capabilities)? else {
@@ -1549,7 +1642,11 @@ pub fn run(
     } else {
         mode.supported(&capabilities).unwrap_or(Map::Braille)
     };
+    if choose_sound(&mut console, colors, &mut settings, &mut sound)?.is_none() {
+        return Ok(());
+    }
     let mut app = App::start(client, delay, national || settings.saved.national);
+    app.set_forecast_minimum(settings.saved.eew_forecast_minimum);
     app.check_for_update();
     app.layer = settings.saved.layer;
     app.station_grouping = settings.saved.station_grouping;
@@ -1573,25 +1670,32 @@ pub fn run(
                                 key.code
                             };
                             let in_settings = app.help_scroll.is_none() && app.tab == Tab::Settings;
-                            changed |= if in_settings && settings.trial_key(code) {
-                                console.ring()?;
-                                settings.notice = Some(("端末ベルを送信しました", false));
-                                true
-                            } else if in_settings
-                                && settings.handle(code, &mut app, &mut map, &capabilities)
-                            {
-                                true
-                            } else {
-                                app.select(code, display(colors, map).width(), Instant::now())
-                            };
+                            changed |=
+                                if in_settings && let Some(cue) = settings.preview_sound(code) {
+                                    let bell = settings.preview_uses_bell();
+                                    sound.preview(cue, bell);
+                                    let notice = match (bell, cue) {
+                                        (true, _) => "端末ベルを試聴",
+                                        (false, Cue::Forecast) => "予報音を試聴",
+                                        (false, Cue::Warning) => "警報音を試聴",
+                                    };
+                                    settings.notice = Some((notice, false));
+                                    true
+                                } else if in_settings
+                                    && settings.handle(code, &mut app, &mut map, &capabilities)
+                                {
+                                    true
+                                } else {
+                                    app.select(code, display(colors, map).width(), Instant::now())
+                                };
                         }
                     }
                 }
                 _ => {}
             }
         }
-        if app.take_eew_bell() && settings.saved.eew_bell {
-            console.ring()?;
+        if let Some(cue) = app.take_eew_sound() {
+            sound.play(settings.saved.eew_sound.unwrap_or_default(), cue);
         }
         changed |= app.refresh_live_wavefront(Instant::now());
         let mut view = display(colors, map);

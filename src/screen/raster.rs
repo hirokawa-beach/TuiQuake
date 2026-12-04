@@ -64,10 +64,11 @@ pub(super) fn text_cell(
 ) -> (char, Rgb, Rgb) {
     let sea = PALETTE[map::SEA as usize];
     if let Some(marker) = marker {
-        let glyph = if marker == map::EPICENTER {
-            if colors { '✚' } else { '+' }
-        } else {
-            '●'
+        let glyph = match marker {
+            map::ASSUMED_EPICENTER => map::plain(marker),
+            map::EPICENTER if colors => '✚',
+            map::EPICENTER => '+',
+            _ => '●',
         };
         let land = pixels.iter().flatten().filter(|&&p| p >= map::LAND).count();
         let paper = if land >= usize::from(SAMPLES_PER_QUADRANT * 2) {

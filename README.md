@@ -194,7 +194,7 @@ macOSは ~~作者が林檎信者ではないので~~ 実機確認ができてい
 
 ライブEEWの予報円を描くための発生時刻・震央・深さと基準時刻は、すべてWolfxの配信から取得します。Wolfxのサーバー時刻から地震発生後の経過時間を求め、気象庁のJMA2001走時表を使って、現在時点のP波・S波の推定波面を円で描きます。 [気象庁のJMA2001走時表](https://www.data.jma.go.jp/eqev/data/bulletin/catalog/appendix/trtime/trt_j.html)
 
-取消報、PLUM法による仮定震源、深さや時刻を確認できない速報では円を表示しません。
+PLUM法による仮定震源は、地図上で `○` で示します。取消報、PLUM法による仮定震源、深さや時刻を確認できない速報ではP波・S波の波面を表示しません。
 
 架空のEEWデモでは、P波とS波の広がりを円で表示します。気象庁の解説にあるおおよその速さ（P波は秒速7 km、S波は秒速4 km）を使ったデモ用の概算です。 [気象庁「緊急地震速報のしくみ」](https://www.jma.go.jp/jma/kishou/know/jishin/eew/shikumi/shikumi.html)
 

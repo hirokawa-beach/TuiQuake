@@ -5,6 +5,7 @@ mod map;
 mod release;
 mod screen;
 mod settings;
+mod sound;
 mod tsunami;
 mod ui;
 
@@ -157,12 +158,15 @@ fn print_frame(frame: &screen::Frame) -> Result<()> {
     Ok(out.flush()?)
 }
 
-fn terminal_bell_enabled(interactive: bool) -> bool {
-    interactive
-        && settings::Settings::path()
-            .as_deref()
-            .and_then(|path| settings::Settings::load(path).ok())
-            .is_some_and(|settings| settings.eew_bell)
+fn sound_settings(
+    console: Option<&mut ui::Console>,
+    colors: bool,
+    sound: &mut sound::Player,
+) -> Result<Option<settings::Settings>> {
+    match console {
+        Some(console) => console.sound_settings(colors, sound),
+        None => Ok(Some(settings::Settings::default())),
+    }
 }
 
 fn replay(
@@ -173,13 +177,18 @@ fn replay(
     interactive: bool,
 ) -> Result<()> {
     let frames = data::demo();
-    let bell = terminal_bell_enabled(interactive);
+    let mut sound = sound::Player::default();
     let banner = "【デモ・架空】";
     let mut console = if interactive {
         Some(ui::Console::enter()?)
     } else {
         None
     };
+    let Some(settings) = sound_settings(console.as_mut(), colors, &mut sound)? else {
+        return Ok(());
+    };
+    let mode = settings.eew_sound.unwrap_or_default();
+    let mut cues = sound::DemoCues::default();
     for (index, bulletin) in frames.iter().enumerate() {
         if index > 0 {
             if console.is_some() {
@@ -191,11 +200,8 @@ fn replay(
             }
         }
         let previous = index.checked_sub(1).map(|previous| &frames[previous]);
-        if bell
-            && data::demo_bell(previous, bulletin)
-            && let Some(console) = &console
-        {
-            console.ring()?;
+        if let Some(cue) = cues.next(previous, bulletin, settings.eew_forecast_minimum) {
+            sound.play(mode, cue);
         }
         let label = format!(
             "{banner}  {}/{}   {}",
@@ -234,8 +240,13 @@ fn watch(
     } else {
         None
     };
-    let bell = terminal_bell_enabled(interactive);
+    let mut sound = sound::Player::default();
+    let Some(settings) = sound_settings(console.as_mut(), colors, &mut sound)? else {
+        return Ok(());
+    };
+    let mode = settings.eew_sound.unwrap_or_default();
     let mut app = ui::App::start(client.clone(), options.delay, options.national);
+    app.set_forecast_minimum(settings.eew_forecast_minimum);
     let waiting = Bulletin {
         label: "取得待ち".into(),
         ..Bulletin::default()
@@ -246,11 +257,8 @@ fn watch(
     loop {
         let now = Instant::now();
         let updated = app.update(now);
-        if app.take_eew_bell()
-            && bell
-            && let Some(console) = &console
-        {
-            console.ring()?;
+        if let Some(cue) = app.take_eew_sound() {
+            sound.play(mode, cue);
         }
         let mut display = ui::display(colors, map);
         let resized = resize.update(&mut display, now);

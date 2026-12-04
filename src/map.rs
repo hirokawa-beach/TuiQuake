@@ -18,22 +18,26 @@ pub const LAND: Color = 1;
 pub const SURROUNDINGS: Color = 2;
 pub const WARNING: Color = 3;
 pub const EPICENTER: Color = 4;
-pub const REGION: Color = 5;
-pub const STATION: Color = 14;
-pub const TSUNAMI_FORECAST: Color = 23;
-const TSUNAMI_ADVISORY: Color = 24;
-const TSUNAMI_WARNING: Color = 25;
-const TSUNAMI_MAJOR_WARNING: Color = 26;
+pub const ASSUMED_EPICENTER: Color = 5;
+pub const REGION: Color = 6;
+pub const STATION: Color = 15;
+pub const TSUNAMI_FORECAST: Color = 24;
+const TSUNAMI_ADVISORY: Color = 25;
+const TSUNAMI_WARNING: Color = 26;
+const TSUNAMI_MAJOR_WARNING: Color = 27;
 pub const TEXT_CELL_WIDTH: usize = 4;
 pub const TEXT_CELL_HEIGHT: usize = 8;
 pub(crate) const SHORT_INTENSITIES: [&str; 9] = ["1", "2", "3", "4", "5-", "5+", "6-", "6+", "7"];
-pub const P_WAVE: Color = 27;
-pub const S_WAVE: Color = 28;
-pub const PALETTE: [Rgb; 29] = [
+const P_WAVE_OUTLINE: Color = 28;
+const S_WAVE_OUTLINE: Color = 29;
+pub const P_WAVE: Color = 30;
+pub const S_WAVE: Color = 31;
+pub const PALETTE: [Rgb; 32] = [
     (15, 27, 42),
     (54, 91, 98),
     (36, 55, 66),
     (231, 117, 48),
+    (255, 95, 130),
     (255, 95, 130),
     (40, 96, 131),
     (28, 128, 104),
@@ -57,8 +61,10 @@ pub const PALETTE: [Rgb; 29] = [
     (255, 222, 94),
     (255, 74, 83),
     (195, 95, 255),
+    (34, 104, 150),
+    (153, 55, 111),
     (85, 213, 252),
-    (246, 104, 207),
+    (255, 155, 226),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -579,7 +585,7 @@ impl Atlas {
         }
         self.draw_base(raster, extent, colors.into_iter(), image);
         if let Some((wavefront, center)) = view.wavefront.zip(bulletin.epicenter) {
-            raster.draw_wavefront(center, wavefront, extent);
+            raster.draw_wavefront(center, wavefront, extent, image_cell);
         }
         if image && layer == Layer::Stations {
             for point in bulletin.stations.iter().rev() {
@@ -594,7 +600,7 @@ impl Atlas {
             raster.place_labels(&labels, bulletin.epicenter, extent, cell, image);
         }
         if let Some(where_) = bulletin.epicenter {
-            raster.mark(where_, EPICENTER, extent, image);
+            raster.mark(where_, epicenter_color(bulletin), extent, image);
         }
         view
     }
@@ -869,31 +875,40 @@ impl Raster {
             let col = x as usize / TEXT_CELL_WIDTH;
             let row = y as usize / TEXT_CELL_HEIGHT;
             let marker = &mut self.markers[row * (self.width / TEXT_CELL_WIDTH) + col];
-            if marker.is_none_or(|previous| color == EPICENTER || color > previous) {
+            if marker.is_none_or(|previous| {
+                matches!(color, EPICENTER | ASSUMED_EPICENTER) || color > previous
+            }) {
                 *marker = Some(color);
             }
             return;
         }
-        let radius = if color == EPICENTER { 5 } else { 4 };
+        let radius = match color {
+            ASSUMED_EPICENTER => 6,
+            EPICENTER => 5,
+            _ => 4,
+        };
         for row in (y - radius).max(0)..=(y + radius).min(height - 1) {
             for col in (x - radius).max(0)..=(x + radius).min(width - 1) {
                 let dx = (col - x).abs();
                 let dy = (row - y).abs();
                 let distance = dx * dx + dy * dy;
-                let fill = if color == EPICENTER && dx.min(dy) <= 2 {
-                    if dx.min(dy) == 2 || dx.max(dy) == radius {
-                        SEA
-                    } else {
-                        color
+                let fill = match color {
+                    ASSUMED_EPICENTER => match distance {
+                        9..=25 => color,
+                        26..=36 => SEA,
+                        _ => continue,
+                    },
+                    EPICENTER if dx.min(dy) <= 2 => {
+                        if dx.min(dy) == 2 || dx.max(dy) == radius {
+                            SEA
+                        } else {
+                            color
+                        }
                     }
-                } else if color != EPICENTER && distance <= radius * radius {
-                    if distance <= (radius - 1) * (radius - 1) {
-                        color
-                    } else {
-                        SEA
-                    }
-                } else {
-                    continue;
+                    EPICENTER => continue,
+                    _ if distance <= (radius - 1) * (radius - 1) => color,
+                    _ if distance <= radius * radius => SEA,
+                    _ => continue,
                 };
                 self.pixels[row as usize * self.width + col as usize] = fill;
             }
@@ -961,13 +976,22 @@ pub fn rgb(out: &mut String, (r, g, b): Rgb, background: bool) {
     write!(out, "\x1b[{channel};2;{r};{g};{b}m").unwrap();
 }
 
+pub fn epicenter_color(bulletin: &Bulletin) -> Color {
+    if bulletin.plum_assumed_hypocenter {
+        ASSUMED_EPICENTER
+    } else {
+        EPICENTER
+    }
+}
+
 pub fn plain(color: Color) -> char {
     match color {
-        SEA => ' ',
+        SEA | P_WAVE_OUTLINE | S_WAVE_OUTLINE => ' ',
         LAND => '░',
         SURROUNDINGS => '·',
         WARNING => '█',
         EPICENTER => '+',
+        ASSUMED_EPICENTER => '○',
         TSUNAMI_MAJOR_WARNING => 'M',
         TSUNAMI_WARNING => 'W',
         TSUNAMI_ADVISORY => 'A',

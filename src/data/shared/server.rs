@@ -333,10 +333,7 @@ impl Snapshot {
 mod tests {
     use std::{
         net::Ipv4Addr,
-        sync::{
-            Mutex,
-            atomic::{AtomicUsize, Ordering},
-        },
+        sync::atomic::{AtomicUsize, Ordering},
     };
 
     use super::*;
@@ -346,7 +343,6 @@ mod tests {
     struct TestSource {
         streams: Arc<AtomicUsize>,
         downloads: Arc<AtomicUsize>,
-        updates: Arc<Mutex<VecDeque<LiveUpdate>>>,
     }
 
     impl Source for TestSource {
@@ -367,10 +363,8 @@ mod tests {
                 id: "fixture".into(),
                 bulletin: Bulletin::default(),
             }])));
-            while requests.recv().is_ok() {
-                let update = self.updates.lock().unwrap().pop_front();
-                if let Some(update) = update
-                    && !notify(update)
+            while let Ok(query) = requests.recv() {
+                if query == LiveQuery::Tsunami && !notify(LiveUpdate::TsunamiInvalid("test".into()))
                 {
                     return;
                 }
@@ -453,11 +447,6 @@ mod tests {
             LiveUpdate::ManualQuakeRefresh
         ));
         let refreshed_at = Instant::now();
-        source
-            .updates
-            .lock()
-            .unwrap()
-            .push_back(LiveUpdate::EewInvalid("test".into()));
         drop(first);
         second.write(&Request::Refresh(LiveQuery::Tsunami)).unwrap();
         second.read_timeout(Duration::from_millis(250)).unwrap();
@@ -466,7 +455,7 @@ mod tests {
         second.read_timeout(Duration::from_secs(2)).unwrap();
         second.write(&Request::Refresh(LiveQuery::Tsunami)).unwrap();
         assert!(
-            matches!(second.required().unwrap(), LiveUpdate::EewInvalid(reason) if reason == "test")
+            matches!(second.required().unwrap(), LiveUpdate::TsunamiInvalid(reason) if reason == "test")
         );
         assert_eq!(source.streams.load(Ordering::Relaxed), 1);
         assert!(finished.try_recv().is_err());

@@ -47,3 +47,4 @@ python tools/prepare_regions.py 20240520_AreaForecastLocalE_GIS.zip data/regions
 python tools/prepare_lakes.py W09-05_GML.zip data/lakes.json
 python tools/prepare_tsunami.py tsunami.json data/tsunami_coasts.json
 ```
+設定の「デモ」では Wolfx の地震詳細・EEW・津波の応答例を表示できます。応答例の画面では I で JSON を確認できます。

@@ -41,7 +41,7 @@ impl Field {
             Self::History => "地震履歴の行数",
             Self::Sound => "EEWの通知音",
             Self::ForecastMinimum => "予報音の最低震度",
-            Self::Demo => "EEWデモ",
+            Self::Demo => "デモ",
         }
     }
 
@@ -76,7 +76,7 @@ impl Field {
             Self::ForecastMinimum => {
                 "「予報と警報」のとき、推定最大震度がこの値に達すると予報音が鳴ります。"
             }
-            Self::Demo => "架空の緊急地震速報を再生できます。",
+            Self::Demo => "Wolfxの応答例や架空のEEWリプレイを開きます。",
         }
     }
 
@@ -288,7 +288,7 @@ impl SettingsMenu {
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = last,
             KeyCode::Enter if Field::ALL[self.selected] == Field::Demo => {
-                app.change_tab(Tab::Demo);
+                app.examples.open();
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Enter | KeyCode::Char(' ') => {
                 if let Some(next) = self.next_value(key, capabilities) {
@@ -467,7 +467,7 @@ mod tests {
             );
             assert!(end.text.contains("予報音の最低震度"));
             assert!(end.text.contains("[1]"));
-            assert!(end.text.contains("EEWデモ"));
+            assert!(end.text.contains("デモ"));
             assert!(end.text.contains("Enter 開く"));
             assert!(end.text.lines().count() <= display.rows);
         }
@@ -551,6 +551,8 @@ mod tests {
         assert!(menu.handle(KeyCode::End, &mut app, &mut map, &capabilities));
         assert_eq!(menu.preview_sound(KeyCode::Enter), None);
         assert!(menu.handle(KeyCode::Enter, &mut app, &mut map, &capabilities));
+        assert!(app.examples.open);
+        assert!(app.select(KeyCode::Enter, 80, now));
         assert_eq!(app.tab, Tab::Demo);
         assert_eq!(app.tab.menu_tab(), Tab::Settings);
         assert!(app.select(KeyCode::Char(' '), 80, now));
@@ -558,7 +560,10 @@ mod tests {
         assert!(app.select(KeyCode::Esc, 80, now));
         assert_eq!(app.tab, Tab::Settings);
         assert!(app.demo.next.is_none());
-        assert_eq!(Field::ALL[menu.selected].label(), "EEWデモ");
+        assert!(app.examples.open);
+        assert!(app.select(KeyCode::Esc, 80, now));
+        assert!(!app.examples.open);
+        assert_eq!(Field::ALL[menu.selected].label(), "デモ");
         assert!(menu.notice.is_none());
     }
 }

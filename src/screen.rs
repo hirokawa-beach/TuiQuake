@@ -78,9 +78,9 @@ pub struct History<'a> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub struct QuakeNotices {
+pub struct QuakeNotices<'a> {
     pub eew: Option<bool>,
-    pub tsunami: Option<&'static str>,
+    pub tsunami: Option<&'a str>,
 }
 
 pub struct Scene<'a> {
@@ -97,7 +97,7 @@ pub struct Scene<'a> {
     pub history: Option<History<'a>>,
     pub menu: &'a [String],
     pub reading_start: usize,
-    pub quake_notices: QuakeNotices,
+    pub quake_notices: QuakeNotices<'a>,
 }
 
 impl<'a> Scene<'a> {

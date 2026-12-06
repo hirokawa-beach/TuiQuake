@@ -306,7 +306,7 @@ pub(super) fn event_report(event: &WolfxDetailEvent) -> Result<Option<Report>> {
         .map(|(_, notice)| notice);
     let bulletin = Bulletin {
         eew_notice,
-        tsunami_notice,
+        tsunami_notice: tsunami_notice.map(str::to_owned),
         label: if regions.is_empty() && stations.is_empty() {
             "地震情報"
         } else {
@@ -391,7 +391,7 @@ pub(super) fn read_reports(packet: &Value) -> Vec<Report> {
                         .unwrap_or_default(),
                     maximum: Level::parse(text(&item["shindo"])),
                     eew_notice: eew_notice(info),
-                    tsunami_notice: tsunami_notice(info),
+                    tsunami_notice: tsunami_notice(info).map(str::to_owned),
                     comment,
                     ..Bulletin::default()
                 },

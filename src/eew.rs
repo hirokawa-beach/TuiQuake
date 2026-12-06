@@ -33,7 +33,7 @@ struct ReceivedEvent {
 
 type ReportOrder = (Option<Stamp>, Option<u64>, bool, bool);
 
-fn report_order(report: &Bulletin) -> ReportOrder {
+pub fn report_order(report: &Bulletin) -> ReportOrder {
     (
         report.issued,
         report.eew_serial,

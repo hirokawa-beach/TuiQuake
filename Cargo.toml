@@ -10,11 +10,12 @@ description = "Japanese earthquake information and EEW in the terminal"
 
 [dependencies]
 base64 = "0.23"
-chrono = { version = "0.4", default-features = false, features = ["std", "now"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "now", "serde"] }
 crossterm = "0.29"
 miniz_oxide = "0.9"
+ring = "0.17"
 rodio = { version = "0.21.1", default-features = false, features = ["lewton"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 unicode-width = "0.2"
@@ -27,4 +28,4 @@ libc = "0.2"
 rodio = { version = "0.21.1", default-features = false, features = ["playback"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

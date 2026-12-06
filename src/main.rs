@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use data::{Bulletin, Client, Result};
+use data::{Bulletin, Result, shared};
 use graphics::{Map, MapMode};
 use screen::{APP_NAME, Renderer, Scene};
 
@@ -229,7 +229,7 @@ fn replay(
 
 fn watch(
     options: &Options,
-    client: &Client,
+    client: shared::Client,
     renderer: &mut Renderer,
     colors: bool,
     map: Map,
@@ -245,7 +245,7 @@ fn watch(
         return Ok(());
     };
     let mode = settings.eew_sound.unwrap_or_default();
-    let mut app = ui::App::start(client.clone(), options.delay, options.national);
+    let mut app = ui::App::start(client, options.delay, options.national);
     app.set_forecast_minimum(settings.eew_forecast_minimum);
     let waiting = Bulletin {
         label: "取得待ち".into(),
@@ -291,6 +291,9 @@ fn watch(
 }
 
 fn run() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(shared::HELPER_ARG)) {
+        return shared::serve();
+    }
     let Some(options) = Options::parse()? else {
         return Ok(());
     };
@@ -301,7 +304,6 @@ fn run() -> Result<()> {
         Colors::Never => false,
         Colors::Auto => ansi && std::env::var_os("NO_COLOR").is_none(),
     };
-    let client = Client::new();
     let mut renderer = Renderer::new()?;
     let resolve = || {
         options
@@ -317,7 +319,7 @@ fn run() -> Result<()> {
     match command {
         Command::Tui => {
             ui::run(
-                client,
+                shared::Client::new(),
                 &mut renderer,
                 colors,
                 options.map,
@@ -326,7 +328,7 @@ fn run() -> Result<()> {
             )?;
         }
         Command::Latest => {
-            let reports = client.reports()?;
+            let reports = shared::Client::reports()?;
             let report = reports.first().ok_or("表示できる地震情報がありません")?;
             let label = format!("地震情報 · {}", report.bulletin.provider.label());
             print_frame(renderer.render(
@@ -335,7 +337,7 @@ fn run() -> Result<()> {
             ))?;
         }
         Command::Eew => {
-            let bulletin = client.eew()?.ok_or("表示できる EEW がありません")?;
+            let bulletin = shared::Client::eew()?.ok_or("表示できる EEW がありません")?;
             let label = format!("{} · {}", bulletin.label, bulletin.provider.label());
             print_frame(renderer.render(
                 Scene::single(&bulletin, options.national, &label),
@@ -345,7 +347,7 @@ fn run() -> Result<()> {
         Command::Replay => replay(&options, &mut renderer, colors, resolve(), interactive)?,
         Command::Watch => watch(
             &options,
-            &client,
+            shared::Client::new(),
             &mut renderer,
             colors,
             resolve(),

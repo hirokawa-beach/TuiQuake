@@ -9,6 +9,8 @@ use chrono::DateTime;
 use crate::{
     data::{Bulletin, Provider, ServerClock, Stamp},
     map::Wavefront,
+    settings::ForecastMinimum,
+    sound::Cue,
 };
 
 const ACTIVE_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(120);
@@ -21,7 +23,7 @@ struct ActiveReport {
 
 struct ReceivedEvent {
     id: String,
-    announced: bool,
+    forecast_announced: bool,
     cancelled: bool,
     warning_issued: Option<Stamp>,
     warning_areas: Vec<String>,
@@ -47,7 +49,8 @@ pub struct State {
     seen: VecDeque<ReceivedEvent>,
     notice: Option<(String, bool)>,
     latest: Option<(Stamp, bool)>,
-    bell: bool,
+    sound: Option<Cue>,
+    pub forecast_minimum: ForecastMinimum,
 }
 
 impl State {
@@ -129,8 +132,8 @@ impl State {
         self.seen.iter().any(|event| event.id == id)
     }
 
-    pub fn take_bell(&mut self) -> bool {
-        std::mem::take(&mut self.bell)
+    pub fn take_sound(&mut self) -> Option<Cue> {
+        self.sound.take()
     }
 
     pub fn disconnect(&mut self) {
@@ -221,7 +224,7 @@ impl State {
                 }
                 self.seen.push_back(ReceivedEvent {
                     id: id.to_owned(),
-                    announced: false,
+                    forecast_announced: false,
                     cancelled: false,
                     warning_issued: None,
                     warning_areas: Vec::new(),
@@ -233,7 +236,13 @@ impl State {
         };
         let event = &mut self.seen[index];
         event.last = event.last.max(Some(order));
-        Self::record_event(event, &mut report, issued, &mut self.bell);
+        Self::record_event(
+            event,
+            &mut report,
+            issued,
+            self.forecast_minimum,
+            &mut self.sound,
+        );
         if late_warning && let Some(active) = &mut event.active {
             let active = &mut active.bulletin;
             let changed = active.eew_warning_issued != report.eew_warning_issued
@@ -301,7 +310,8 @@ impl State {
         event: &mut ReceivedEvent,
         report: &mut Bulletin,
         issued: Stamp,
-        bell: &mut bool,
+        minimum: ForecastMinimum,
+        sound: &mut Option<Cue>,
     ) {
         if report.eew_cancelled {
             event.cancelled = true;
@@ -310,8 +320,16 @@ impl State {
         } else {
             let warned = report.has_eew_warning();
             let already_warned = event.warning_issued.is_some() || !event.warning_areas.is_empty();
-            *bell |= !event.announced || warned && !already_warned;
-            event.announced = true;
+            if warned && !already_warned {
+                *sound = Some(Cue::Warning);
+            } else if !warned
+                && !already_warned
+                && !event.forecast_announced
+                && minimum.matches(report)
+            {
+                *sound = (*sound).max(Some(Cue::Forecast));
+                event.forecast_announced = true;
+            }
             if report.warning {
                 event.warning_issued = Some(
                     event
@@ -347,6 +365,7 @@ mod tests {
             eew: true,
             eew_event_id: Some("fixture".into()),
             eew_serial: Some(1),
+            maximum: Some(crate::data::Level::Known(0)),
             issued: Some((clock.utc - chrono::TimeDelta::seconds(age_seconds)).fixed_offset()),
             ..Bulletin::default()
         })
@@ -360,10 +379,10 @@ mod tests {
         assert!(state.receive(report(clock, 20), received));
         assert!(state.active().is_none());
         assert!(state.notice().unwrap().contains("時刻を待っています"));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         assert!(state.sync(clock, received));
         assert!(state.active().is_some());
-        assert!(state.take_bell());
+        assert_eq!(state.take_sound(), Some(Cue::Forecast));
         state.disconnect();
         assert!(!state.expire(received + Duration::from_secs(99)));
         assert!(state.expire(received + Duration::from_secs(100)));
@@ -381,21 +400,21 @@ mod tests {
             assert!(state.receive(report(clock, age), now));
             assert!(state.active().is_none());
             assert!(state.notice().unwrap().contains(reason));
-            assert!(!state.take_bell());
+            assert_eq!(state.take_sound(), None);
         }
     }
 
     #[test]
-    fn bells_are_deduplicated_with_one_more_on_warning_escalation() {
+    fn uses_forecast_for_first_report_and_warning_for_escalation() {
         let now = Instant::now();
         let clock = clock(now);
         let mut state = State::default();
         state.sync(clock, now);
         let mut update = report(clock, 3);
         assert!(state.receive(update.clone(), now));
-        assert!(state.take_bell());
+        assert_eq!(state.take_sound(), Some(Cue::Forecast));
         assert!(!state.receive(update.clone(), now));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         update.eew_serial = Some(2);
         update.warning = true;
         assert!(state.receive(update.clone(), now));
@@ -403,16 +422,59 @@ mod tests {
             state.warning_seconds("fixture", now + Duration::from_secs(7)),
             Some(10)
         );
-        assert!(state.take_bell());
+        assert_eq!(state.take_sound(), Some(Cue::Warning));
         update.eew_serial = Some(3);
         assert!(state.receive(update.clone(), now));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         update.eew_serial = Some(4);
         update.eew_cancelled = true;
         update.warning = false;
         assert!(state.receive(update, now));
-        assert!(!state.take_bell());
+        assert_eq!(state.take_sound(), None);
         assert!(state.active().unwrap().eew_cancelled);
+    }
+
+    #[test]
+    fn forecast_sound_waits_for_threshold_and_warnings_bypass_it() {
+        use crate::data::Level;
+
+        let now = Instant::now();
+        let clock = clock(now);
+        let mut state = State {
+            forecast_minimum: ForecastMinimum::Four,
+            ..State::default()
+        };
+        state.sync(clock, now);
+        let mut update = report(clock, 3);
+        update.maximum = None;
+        assert!(state.receive(update.clone(), now));
+        assert_eq!(state.take_sound(), None);
+
+        update.eew_serial = Some(2);
+        update.maximum = Some(Level::Known(2)); // 震度3
+        assert!(state.receive(update.clone(), now));
+        assert_eq!(state.take_sound(), None);
+
+        update.eew_serial = Some(3);
+        update.maximum = Some(Level::Other("3から4".into()));
+        assert!(state.receive(update.clone(), now));
+        assert_eq!(state.take_sound(), Some(Cue::Forecast));
+
+        update.eew_serial = Some(4);
+        assert!(state.receive(update.clone(), now));
+        assert_eq!(state.take_sound(), None);
+
+        update.eew_serial = Some(5);
+        update.maximum = None;
+        update.warning = true;
+        assert!(state.receive(update.clone(), now));
+        assert_eq!(state.take_sound(), Some(Cue::Warning));
+
+        update.eew_serial = Some(6);
+        update.warning = false;
+        update.maximum = Some(Level::Known(8));
+        assert!(state.receive(update, now));
+        assert_eq!(state.take_sound(), None);
     }
 
     #[test]

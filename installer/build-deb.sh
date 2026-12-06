@@ -47,6 +47,7 @@ Maintainer: hirokawa-beach
 Section: utils
 Priority: optional
 Depends: ${deps#shlibs:Depends=}
+Recommends: libasound2t64 | libasound2
 Homepage: https://github.com/hirokawa-beach/TuiQuake
 Description: Japanese earthquake, early warning and tsunami information in the terminal
 EOF

@@ -53,7 +53,7 @@ fn update_notification_only_marks_the_about_tab() {
     assert_eq!(about.label, "アプリ情報 ↑更新");
     assert!(about.notice.is_none());
     assert!(items[Tab::Eew.index()].active);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
 }
 
 #[test]
@@ -100,31 +100,31 @@ fn demo_can_change_intensity_and_toggle_forecast_without_losing_warning_areas() 
 }
 
 #[test]
-fn demo_bell_plays_at_start_and_warning_escalation() {
+fn demo_uses_forecast_and_warning_sounds() {
     let now = Instant::now();
     let delay = Duration::from_secs(2);
     let mut app = App::new(Client::new(), delay, false);
     app.details.next = now + Duration::from_secs(60);
     app.change_tab(Tab::Demo);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     assert!(app.select(KeyCode::Char(' '), 80, now));
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
     assert!(app.update(now + delay));
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     assert!(app.update(now + delay * 2));
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
 
     app.select(KeyCode::Char('r'), 80, now);
     app.select(KeyCode::Char('f'), 80, now);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     app.select(KeyCode::Char(' '), 80, now);
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Forecast));
     assert!(app.update(now + delay));
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
     app.select(KeyCode::Char('f'), 80, now);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     app.select(KeyCode::Char('f'), 80, now);
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
 }
 
 #[test]

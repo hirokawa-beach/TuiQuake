@@ -499,14 +499,6 @@ impl Client {
     }
 }
 
-pub fn demo_bell(previous: Option<&Bulletin>, current: &Bulletin) -> bool {
-    current.eew
-        && !current.eew_cancelled
-        && previous.is_none_or(|report| {
-            !report.eew || report.eew_cancelled || current.warning && !report.warning
-        })
-}
-
 pub fn set_demo_intensity(report: &mut Bulletin, maximum: u8) {
     report.maximum = Some(Level::Known(maximum));
     for (index, area) in report.forecast_areas.iter_mut().enumerate() {

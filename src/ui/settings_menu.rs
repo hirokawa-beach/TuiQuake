@@ -4,7 +4,8 @@ use super::{App, Capabilities, KeyCode, Map, MapMode, Settings, Tab, View};
 use crate::{
     map::Layer,
     screen::{SettingChoice, SettingRow},
-    settings::{AUTO_HISTORY_ROWS, StationGrouping},
+    settings::{AUTO_HISTORY_ROWS, EewSound, ForecastMinimum, StationGrouping},
+    sound,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,18 +15,20 @@ enum Field {
     Intensity,
     Grouping,
     History,
-    Bell,
+    Sound,
+    ForecastMinimum,
     Demo,
 }
 
 impl Field {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Map,
         Self::MapRange,
         Self::Intensity,
         Self::Grouping,
         Self::History,
-        Self::Bell,
+        Self::Sound,
+        Self::ForecastMinimum,
         Self::Demo,
     ];
 
@@ -36,12 +39,18 @@ impl Field {
             Self::Intensity => "起動時の震度表示",
             Self::Grouping => "観測点のまとめ方",
             Self::History => "地震履歴の行数",
-            Self::Bell => "EEWの端末ベル",
+            Self::Sound => "EEWの通知音",
+            Self::ForecastMinimum => "予報音の最低震度",
             Self::Demo => "デモ",
         }
     }
 
-    fn description(self, current: Settings, capabilities: &Capabilities) -> &'static str {
+    fn description(
+        self,
+        current: Settings,
+        capabilities: &Capabilities,
+        embedded_sound_available: bool,
+    ) -> &'static str {
         match self {
             Self::Map if current.map == MapMode::Auto => {
                 "次回起動時に描画方式を選びます。×は端末非対応です。"
@@ -60,12 +69,23 @@ impl Field {
                 "端末の高さに合わせて表示行数を調整します。"
             }
             Self::History => "履歴を指定した行数まで表示します。",
-            Self::Bell => "Enterで試し鳴らし。ベルの音は端末の設定に従います。",
+            Self::Sound if !embedded_sound_available => {
+                "組み込み音にはALSAが必要です。端末ベルはEnterかTで試聴できます。"
+            }
+            Self::Sound => "通知する対象と、組み込み音・端末ベルのどちらを使うかを選びます。",
+            Self::ForecastMinimum => {
+                "「予報と警報」のとき、推定最大震度がこの値に達すると予報音が鳴ります。"
+            }
             Self::Demo => "Wolfxの応答例や架空のEEWリプレイを開きます。",
         }
     }
 
-    fn choices(self, current: Settings, capabilities: &Capabilities) -> Vec<Choice> {
+    fn choices(
+        self,
+        current: Settings,
+        capabilities: &Capabilities,
+        embedded_sound_available: bool,
+    ) -> Vec<Choice> {
         match self {
             Self::Map => MapMode::ALL
                 .into_iter()
@@ -140,17 +160,27 @@ impl Field {
                     .collect()
             }
             Self::Demo => Vec::new(),
-            Self::Bell => [true, false]
+            Self::ForecastMinimum => ForecastMinimum::ALL
                 .into_iter()
-                .map(|eew_bell| {
-                    let label = if eew_bell { "オン" } else { "オフ" };
+                .map(|eew_forecast_minimum| {
                     Choice::new(
-                        label,
+                        eew_forecast_minimum.choice_label(),
                         Settings {
-                            eew_bell,
+                            eew_forecast_minimum,
                             ..current
                         },
                     )
+                })
+                .collect(),
+            Self::Sound => EewSound::ALL
+                .into_iter()
+                .map(|eew_sound| Choice {
+                    label: eew_sound.label().into(),
+                    value: Settings {
+                        eew_sound: Some(eew_sound),
+                        ..current
+                    },
+                    supported: eew_sound.supported(embedded_sound_available),
                 })
                 .collect(),
         }
@@ -176,6 +206,7 @@ impl Choice {
 pub(super) struct SettingsMenu {
     path: Option<PathBuf>,
     pub(super) saved: Settings,
+    pub(super) embedded_sound_available: bool,
     pub(super) selected: usize,
     pub(super) notice: Option<(&'static str, bool)>,
 }
@@ -197,35 +228,50 @@ impl SettingsMenu {
         Self {
             path,
             saved,
+            embedded_sound_available: sound::embedded_available(),
             selected: 0,
             notice,
         }
     }
 
     pub(super) fn rows(&self, capabilities: &Capabilities) -> [SettingRow; Field::ALL.len()] {
+        let current = Settings {
+            eew_sound: Some(self.saved.eew_sound.unwrap_or_default()),
+            ..self.saved
+        };
         Field::ALL.map(|field| SettingRow {
             label: field.label(),
-            description: field.description(self.saved, capabilities),
+            description: field.description(self.saved, capabilities, self.embedded_sound_available),
             hint: match field {
-                Field::Bell => Some("Enter 試し鳴らし"),
+                Field::Sound if self.preview_uses_bell() => Some("Enter/T 端末ベル"),
+                Field::Sound => Some("Enter 予報音 / T 警報音"),
                 Field::Demo => Some("Enter 開く"),
                 _ => None,
             },
             choices: field
-                .choices(self.saved, capabilities)
+                .choices(current, capabilities, self.embedded_sound_available)
                 .into_iter()
                 .map(|choice| SettingChoice {
                     label: choice.label,
-                    selected: choice.value == self.saved,
+                    selected: choice.value == current,
                     supported: choice.supported,
                 })
                 .collect(),
         })
     }
 
-    pub(super) fn trial_key(&self, key: KeyCode) -> bool {
-        matches!(key, KeyCode::Char('t' | 'T'))
-            || (key == KeyCode::Enter && Field::ALL[self.selected] == Field::Bell)
+    pub(super) fn preview_uses_bell(&self) -> bool {
+        !self.embedded_sound_available || self.saved.eew_sound.unwrap_or_default().uses_bell()
+    }
+
+    pub(super) fn preview_sound(&self, key: KeyCode) -> Option<super::Cue> {
+        match key {
+            KeyCode::Enter if Field::ALL[self.selected] == Field::Sound => {
+                Some(super::Cue::Forecast)
+            }
+            KeyCode::Char('t' | 'T') => Some(super::Cue::Warning),
+            _ => None,
+        }
     }
 
     pub(super) fn handle(
@@ -256,10 +302,13 @@ impl SettingsMenu {
     }
 
     fn next_value(&self, key: KeyCode, capabilities: &Capabilities) -> Option<Settings> {
-        let choices = Field::ALL[self.selected].choices(self.saved, capabilities);
-        let current = choices
-            .iter()
-            .position(|choice| choice.value == self.saved)?;
+        let field = Field::ALL[self.selected];
+        let mut current = self.saved;
+        if field == Field::Sound {
+            current.eew_sound = Some(current.eew_sound.unwrap_or_default());
+        }
+        let choices = field.choices(current, capabilities, self.embedded_sound_available);
+        let current = choices.iter().position(|choice| choice.value == current)?;
         let before = &choices[..current];
         let after = &choices[current + 1..];
         let next = match key {
@@ -268,6 +317,24 @@ impl SettingsMenu {
             _ => after.iter().chain(before).find(|choice| choice.supported),
         };
         next.map(|choice| choice.value)
+    }
+
+    pub(super) fn save_sound(&mut self, mode: EewSound, minimum: ForecastMinimum) -> bool {
+        let next = Settings {
+            eew_sound: Some(mode),
+            eew_forecast_minimum: minimum,
+            ..self.saved
+        };
+        if self
+            .path
+            .as_deref()
+            .is_some_and(|path| next.save(path).is_ok())
+        {
+            self.saved = next;
+            true
+        } else {
+            false
+        }
     }
 
     fn save(&mut self, next: Settings, app: &mut App, map: &mut Map, capabilities: &Capabilities) {
@@ -290,6 +357,7 @@ impl SettingsMenu {
                     app.reading_start = 0;
                 }
                 app.history_rows = next.history_rows;
+                app.set_forecast_minimum(next.eew_forecast_minimum);
                 self.saved = next;
                 ("保存しました", false)
             }
@@ -306,10 +374,58 @@ mod tests {
     use std::{fs, time::Duration};
 
     #[test]
+    fn missing_embedded_sound_keeps_bell_modes_and_forecast_threshold_available() {
+        let saved = Settings {
+            eew_sound: Some(EewSound::WarningOnly),
+            eew_forecast_minimum: ForecastMinimum::Three,
+            ..Settings::default()
+        };
+        let mut menu = SettingsMenu {
+            path: None,
+            saved,
+            embedded_sound_available: false,
+            selected: Field::Sound as usize,
+            notice: None,
+        };
+        let capabilities = Capabilities::default();
+        let rows = menu.rows(&capabilities);
+        assert_eq!(
+            rows[Field::Sound as usize]
+                .choices
+                .iter()
+                .filter(|choice| choice.supported)
+                .map(|choice| choice.label.as_ref())
+                .collect::<Vec<_>>(),
+            ["オフ", "警報のみ（端末ベル）", "予報と警報（端末ベル）"]
+        );
+        assert_eq!(
+            menu.next_value(KeyCode::Right, &capabilities)
+                .unwrap()
+                .eew_sound,
+            Some(EewSound::BellWarningOnly)
+        );
+        assert!(menu.preview_uses_bell());
+        assert_eq!(
+            menu.preview_sound(KeyCode::Char('t')),
+            Some(super::super::Cue::Warning)
+        );
+
+        menu.selected = Field::ForecastMinimum as usize;
+        assert_eq!(
+            menu.next_value(KeyCode::Right, &capabilities)
+                .unwrap()
+                .eew_forecast_minimum,
+            ForecastMinimum::Four
+        );
+        assert!(menu.saved == saved);
+    }
+
+    #[test]
     fn choices_fit_wide_and_narrow_settings_screens() {
         let menu = SettingsMenu {
             path: None,
             saved: Settings::default(),
+            embedded_sound_available: true,
             selected: 0,
             notice: None,
         };
@@ -338,10 +454,22 @@ mod tests {
             assert!(frame.text.contains("文字 非推奨"));
             assert!(frame.text.contains("使用中  Sixel"));
             assert!(frame.text.contains("保存しました"));
-            assert!(frame.text.contains("デモ"));
-            assert!(frame.text.contains("Enter 開く"));
             assert!(!frame.text.contains("保存して適用"));
             assert!(frame.text.lines().count() <= display.rows);
+
+            let end = crate::screen::settings(
+                &[],
+                &menu.rows(&capabilities),
+                Field::Demo as usize,
+                "Sixel",
+                None,
+                display,
+            );
+            assert!(end.text.contains("予報音の最低震度"));
+            assert!(end.text.contains("[1]"));
+            assert!(end.text.contains("デモ"));
+            assert!(end.text.contains("Enter 開く"));
+            assert!(end.text.lines().count() <= display.rows);
         }
     }
 
@@ -356,6 +484,7 @@ mod tests {
         let mut menu = SettingsMenu {
             path: None,
             saved,
+            embedded_sound_available: true,
             selected: Field::History as usize,
             notice: None,
         };
@@ -400,6 +529,7 @@ mod tests {
         let mut menu = SettingsMenu {
             path: None,
             saved: Settings::default(),
+            embedded_sound_available: true,
             selected: 0,
             notice: None,
         };
@@ -419,7 +549,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Settings);
 
         assert!(menu.handle(KeyCode::End, &mut app, &mut map, &capabilities));
-        assert!(!menu.trial_key(KeyCode::Enter));
+        assert_eq!(menu.preview_sound(KeyCode::Enter), None);
         assert!(menu.handle(KeyCode::Enter, &mut app, &mut map, &capabilities));
         assert!(app.examples.open);
         assert!(app.select(KeyCode::Enter, 80, now));

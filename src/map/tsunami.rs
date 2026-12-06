@@ -106,7 +106,14 @@ impl Atlas {
         for (coast, color) in active() {
             for path in &coast.paths {
                 for segment in path.windows(2) {
-                    raster.stroke_line(to_pixel(segment[0]), to_pixel(segment[1]), radius, color);
+                    Raster::stroke_line(
+                        &mut raster.pixels,
+                        (raster.width, raster.height),
+                        to_pixel(segment[0]),
+                        to_pixel(segment[1]),
+                        radius,
+                        color,
+                    );
                 }
             }
         }

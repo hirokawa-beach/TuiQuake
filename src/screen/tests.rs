@@ -860,13 +860,141 @@ fn quadrant_map_represents_both_sides_of_a_cell() {
 #[test]
 fn braille_places_dots_in_one_terminal_cell() {
     let [land, sea] = [map::LAND, map::SEA].map(|color| [color; 4]);
+    let waves = [map::SEA; 8];
     assert_eq!(
-        braille_cell([land, sea, land, sea, land, sea, land, sea], true).0,
+        braille_cell(
+            [land, sea, land, sea, land, sea, land, sea],
+            waves,
+            None,
+            true
+        )
+        .0,
         '⡇'
     );
-    let right = braille_cell([sea, land, sea, land, sea, land, sea, land], false).0;
+    let right = braille_cell(
+        [sea, land, sea, land, sea, land, sea, land],
+        waves,
+        None,
+        false,
+    )
+    .0;
     assert_eq!(right, '⢸');
     assert_eq!(right.width(), Some(1));
+}
+
+#[test]
+fn braille_region_colors_keep_the_land_shape_and_sea_background() {
+    let [land, sea] = [map::LAND, map::SEA].map(|color| [color; 4]);
+    let mut dots = [land, sea, land, sea, land, sea, land, sea];
+    let waves = [map::SEA; 8];
+    dots[0][0] = map::WARNING;
+    assert_eq!(
+        braille_cell(dots, waves, None, true),
+        ('⡇', map_ink(map::WARNING), map_ink(map::SEA))
+    );
+    assert_eq!(
+        braille_cell(dots, waves, None, false).0,
+        map::plain(map::WARNING)
+    );
+
+    let weak = [map::REGION; 4];
+    let strong = [map::REGION + 4; 4];
+    let forecast = [weak, sea, weak, sea, strong, sea, land, sea];
+    assert_eq!(
+        braille_cell(forecast, waves, None, true),
+        ('⡇', map_ink(map::REGION), map_ink(map::SEA))
+    );
+    let boundary = [land, land, land, land, land, land, land, strong];
+    assert_eq!(
+        braille_cell(boundary, waves, None, true),
+        ('⣿', map_ink(map::LAND), map_ink(map::SEA))
+    );
+}
+
+#[test]
+fn braille_tsunami_keeps_only_the_highlighted_coast_dots() {
+    let mut coast = [[map::SEA; 4]; 8];
+    let waves = [map::SEA; 8];
+    coast[7][3] = map::TSUNAMI_FORECAST;
+    assert_eq!(
+        braille_cell(coast, waves, None, true),
+        ('⢀', map_ink(map::TSUNAMI_FORECAST), map_ink(map::SEA))
+    );
+    coast[7][3] = map::LAND;
+    assert_eq!(braille_cell(coast, waves, None, true).0, '⢀');
+}
+
+#[test]
+fn braille_wave_preserves_coastline_dots_in_the_same_cell() {
+    let [warning, sea] = [map::WARNING, map::SEA].map(|color| [color; 4]);
+    let coast = [warning, sea, warning, sea, warning, sea, sea, sea];
+    for (wave, letter) in [(map::P_WAVE, 'P'), (map::S_WAVE, 'S')] {
+        let mut waves = [map::SEA; 8];
+        waves[3] = wave;
+        assert_eq!(
+            braille_cell(coast, waves, None, true),
+            ('⠗', map_ink(wave), map_ink(map::SEA))
+        );
+        assert_eq!(braille_cell(coast, waves, None, false).0, '⠗');
+        assert_eq!(
+            braille_cell([warning; 8], waves, None, true),
+            ('⠐', map_ink(wave), PALETTE[map::LAND as usize])
+        );
+        assert_eq!(braille_cell([sea; 8], waves, None, false).0, letter);
+    }
+}
+
+#[test]
+fn braille_eew_map_fits_narrow_and_wide_terminals() {
+    let mut renderer = Renderer::new().unwrap();
+    let mut bulletin = crate::data::demo().remove(1);
+    let menu = ["TuiQuake".into()];
+    for (columns, rows, colors) in [(44, 24, false), (80, 28, true), (166, 46, true)] {
+        let mut scene = Scene {
+            menu: &menu,
+            ..Scene::single(&bulletin, false, "")
+        };
+        scene.view.wavefront = Some(map::Wavefront::demo(40, 18.0));
+        let frame = renderer.render(
+            scene,
+            Display {
+                columns,
+                rows,
+                colors,
+                map: Map::Braille,
+            },
+        );
+        assert!(frame.graphic.is_empty());
+        assert!(frame.text.contains(|c| ('⠁'..='⣿').contains(&c)));
+        assert!(frame.text.contains('+'));
+        assert!(frame.text.lines().count() <= rows);
+        assert!(frame.text.lines().all(|line| styled_width(line) < columns));
+
+        let mut map_text = String::new();
+        for row in 0..renderer.raster.height / map::TEXT_CELL_HEIGHT {
+            super::raster::text_row(&mut map_text, &renderer.raster, row, colors, true);
+        }
+        for wave in [map::P_WAVE, map::S_WAVE] {
+            if colors {
+                let mut ink = String::new();
+                map::rgb(&mut ink, map_ink(wave), false);
+                assert!(map_text.contains(&ink));
+            } else {
+                assert!(map_text.contains(map::plain(wave)));
+            }
+        }
+    }
+    bulletin.plum_assumed_hypocenter = true;
+    let frame = renderer.render(
+        Scene::single(&bulletin, false, ""),
+        Display {
+            columns: 80,
+            rows: 28,
+            colors: true,
+            map: Map::Braille,
+        },
+    );
+    assert!(frame.text.contains('○'));
 }
 
 #[test]
@@ -879,6 +1007,43 @@ fn text_map_keeps_epicenter_and_eew_visible() {
     let mut warning = [[map::SEA; SAMPLES_PER_QUADRANT as usize]; 4];
     warning[3][7] = map::WARNING;
     assert_eq!(text_cell(warning, None, false).0, '█');
+}
+
+#[test]
+fn braille_epicenter_uses_the_same_one_cell_symbol_on_land_and_sea() {
+    let mut raster = map::Raster::default();
+    raster.resize(map::TEXT_CELL_WIDTH * 3, map::TEXT_CELL_HEIGHT);
+    raster.pixels.fill(map::REGION + 1);
+    for (marker, glyph, background) in [
+        (map::EPICENTER, '+', map_ink(map::EPICENTER)),
+        (map::ASSUMED_EPICENTER, '○', (225, 203, 255)),
+    ] {
+        raster.markers = vec![None, Some(marker), None];
+        let mut row = String::new();
+        super::raster::text_row(&mut row, &raster, 0, true, true);
+        let mut expected = String::new();
+        map::rgb(&mut expected, map_ink(map::SEA), true);
+        map::rgb(&mut expected, map_ink(map::REGION + 1), false);
+        expected.push('⣿');
+        map::rgb(&mut expected, background, true);
+        map::rgb(&mut expected, map_ink(map::SEA), false);
+        expected.push(glyph);
+        map::rgb(&mut expected, map_ink(map::SEA), true);
+        map::rgb(&mut expected, map_ink(map::REGION + 1), false);
+        expected.push('⣿');
+        expected.push_str(super::RESET);
+        assert_eq!(row, expected);
+        assert_eq!(styled_width(&row), 3);
+
+        let land = [map::REGION + 1; 4];
+        let sea = [map::SEA; 4];
+        let waves = [map::SEA; 8];
+        let coast = [land, sea, land, sea, land, sea, land, sea];
+        let expected = (glyph, map_ink(map::SEA), background);
+        assert_eq!(braille_cell(coast, waves, Some(marker), true), expected);
+        assert_eq!(braille_cell([sea; 8], waves, Some(marker), true), expected);
+        assert_eq!(braille_cell(coast, waves, Some(marker), false).0, glyph);
+    }
 }
 
 #[test]
@@ -905,7 +1070,10 @@ fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
         } else {
             &renderer.raster
         };
-        assert!(raster.labels.iter().any(Option::is_some));
+        assert_eq!(
+            raster.labels.iter().any(Option::is_some),
+            map != Map::Braille
+        );
 
         let frame = renderer.render(Scene::single(&bulletin, false, "TEST"), display);
         assert!(frame.text.contains("仙台"), "{map:?}");
@@ -934,6 +1102,57 @@ fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
             );
         }
     }
+}
+
+#[test]
+fn braille_keeps_regional_map_while_station_names_stay_in_text() {
+    let mut renderer = Renderer::new().unwrap();
+    let bulletin = crate::data::demo().pop().unwrap();
+    let display = Display {
+        columns: 100,
+        rows: 30,
+        colors: true,
+        map: Map::Braille,
+    };
+    let mut scene = Scene::single(&bulletin, false, "TEST");
+    scene.layer = Layer::Regions;
+    let regional_zoom = renderer
+        .render(scene, display)
+        .map_view
+        .unwrap()
+        .zoom_factor();
+    let regional_pixels = renderer.raster.pixels.clone();
+    assert!(
+        regional_pixels
+            .iter()
+            .any(|&pixel| (map::REGION..map::STATION).contains(&pixel))
+    );
+
+    let frame = renderer.render(Scene::single(&bulletin, false, "TEST"), display);
+    assert!(frame.text.contains("仙台"));
+    assert_eq!(frame.map_view.unwrap().zoom_factor(), regional_zoom);
+    assert_eq!(renderer.raster.pixels, regional_pixels);
+    assert!(renderer.raster.labels.is_empty());
+    assert!(
+        renderer
+            .raster
+            .markers
+            .iter()
+            .flatten()
+            .all(|&marker| marker == map::EPICENTER)
+    );
+
+    let mut scroll = 0;
+    let details = super::detail(
+        &bulletin,
+        "TEST",
+        Layer::Stations,
+        StationGrouping::default(),
+        display,
+        &mut scroll,
+        &[],
+    );
+    assert!(details.text.contains("仙台"));
 }
 
 #[test]

@@ -3,7 +3,7 @@ use super::{
         earthquake_sidebar, earthquake_summary, eew_area_entries, eew_area_panel, eew_banner,
         eew_overview,
     },
-    raster::text_row,
+    raster::{braille_marker, text_row},
     *,
 };
 use crate::{
@@ -37,13 +37,13 @@ impl Renderer {
         &mut self,
         map: Map,
         (map_cols, rows): (usize, usize),
-        draw: impl Fn(&Atlas, &mut Raster, Option<(usize, usize)>) -> View,
+        draw: impl Fn(&Atlas, &mut Raster, Map) -> View,
     ) -> bool {
         self.frame.map_view = None;
         if let Some(image) = map.image() {
             let (dx, dy) = image.cell();
             self.image_raster.resize(map_cols * dx, rows * dy);
-            let clamped = draw(&self.atlas, &mut self.image_raster, Some((dx, dy)));
+            let clamped = draw(&self.atlas, &mut self.image_raster, map);
             self.frame.map_view = Some(clamped);
             match image {
                 Image::Sixel(_) => self.image_raster.sixel(&mut self.frame.graphic),
@@ -60,7 +60,12 @@ impl Renderer {
         if text_map {
             self.raster
                 .resize(map_cols * TEXT_CELL_WIDTH, rows * TEXT_CELL_HEIGHT);
-            let clamped = draw(&self.atlas, &mut self.raster, None);
+            let mode = if map == Map::Braille {
+                Map::Braille
+            } else {
+                Map::Text
+            };
+            let clamped = draw(&self.atlas, &mut self.raster, mode);
             self.frame.map_view.get_or_insert(clamped);
         }
         text_map
@@ -85,6 +90,11 @@ impl Renderer {
             quake_notices,
             ..
         } = scene;
+        let map_layer = if display.map == Map::Braille {
+            Layer::Regions
+        } else {
+            layer
+        };
         let framed = !menu.is_empty();
         let eew_panel = framed && b.eew;
         let warned = b.has_eew_warning();
@@ -230,9 +240,9 @@ impl Renderer {
             );
         }
         if b.has_observations()
-            && (layer == Layer::Regions || (display.colors && display.map.image().is_some()))
+            && (map_layer == Layer::Regions || (display.colors && display.map.image().is_some()))
         {
-            let (glyph, start) = if layer == Layer::Regions {
+            let (glyph, start) = if map_layer == Layer::Regions {
                 ('■', map::REGION)
             } else {
                 ('●', map::STATION)
@@ -260,16 +270,29 @@ impl Renderer {
                 line.push_str("  ");
                 used += 2;
             }
-            let glyph = if display.colors {
-                glyph
+            if display.map == Map::Braille && matches!(rgb, map::EPICENTER | map::ASSUMED_EPICENTER)
+            {
+                let (glyph, ink, paper) = braille_marker(rgb);
+                if display.colors {
+                    map::rgb(&mut line, paper, true);
+                    map::rgb(&mut line, ink, false);
+                }
+                line.push(glyph);
+                if display.colors {
+                    line.push_str(RESET);
+                }
             } else {
-                map::plain(rgb)
-            };
-            line.push_str(&color(
-                &glyph.to_string(),
-                PALETTE[rgb as usize],
-                display.colors,
-            ));
+                let glyph = if display.colors {
+                    glyph
+                } else {
+                    map::plain(rgb)
+                };
+                line.push_str(&color(
+                    &glyph.to_string(),
+                    PALETTE[rgb as usize],
+                    display.colors,
+                ));
+            }
             write!(line, " {label}").unwrap();
             used += count;
         }
@@ -375,8 +398,8 @@ impl Renderer {
             .rows
             .saturating_sub(header.len() + footer.len() + map_edges + 1)
             .clamp(1, 60);
-        let text_map = self.render_map(display.map, (map_cols, rows), |atlas, raster, cell| {
-            atlas.draw(raster, b, series, layer, view, cell)
+        let text_map = self.render_map(display.map, (map_cols, rows), |atlas, raster, mode| {
+            atlas.draw(raster, b, series, map_layer, view, mode)
         });
         let map_border = Border::new(map_cols + 2, display.colors);
         let sidebar = if sidebar_width == 0 {
@@ -476,6 +499,8 @@ impl Renderer {
         );
         if b.eew && !b.eew_cancelled {
             write!(map_label, " · {}", view.eew_layer.label()).unwrap();
+        } else if display.map == Map::Braille && !b.regions.is_empty() {
+            write!(map_label, " · {}", map_layer.label()).unwrap();
         }
         for y in 0..rows + map_edges {
             if framed && y == 0 {

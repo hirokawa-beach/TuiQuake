@@ -69,7 +69,9 @@ impl MapMode {
     pub fn resolve(self, ansi: bool, detect: impl FnOnce() -> Capabilities) -> Map {
         match self {
             Self::Auto if ansi => detect().images().next().map_or(Map::Text, Map::Image),
-            Self::Sixel if ansi => Map::Image(Image::Sixel(WINDOWS_TERMINAL_CELL)),
+            Self::Sixel if ansi => {
+                Map::Image(Image::Sixel(detect().cell.unwrap_or(WINDOWS_TERMINAL_CELL)))
+            }
             Self::Kitty if ansi => Map::Image(Image::Kitty),
             Self::Braille => Map::Braille,
             _ => Map::Text,
@@ -108,8 +110,9 @@ impl Image {
 pub const WINDOWS_TERMINAL_CELL: ImageCell = (10, 20);
 pub const KITTY_COMMAND: &str = "\x1b_G";
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Capabilities {
+    pub cell: Option<ImageCell>,
     pub sixel: Option<ImageCell>,
     pub kitty: bool,
     pub windows_terminal: bool,
@@ -144,15 +147,14 @@ pub fn detect() -> Capabilities {
     #[cfg(not(windows))]
     let windows_terminal = false;
 
-    let sixel = if windows_terminal {
+    let cell = if windows_terminal {
         Some(WINDOWS_TERMINAL_CELL)
-    } else if replies.sixel {
-        replies.cell.or_else(terminal_cell)
     } else {
-        None
+        replies.cell.or_else(terminal_cell)
     };
     Capabilities {
-        sixel,
+        cell,
+        sixel: cell.filter(|_| windows_terminal || replies.sixel),
         kitty: replies.kitty,
         windows_terminal,
     }
@@ -358,6 +360,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explicit_sixel_uses_cell_geometry_even_without_capability_reply() {
+        let capabilities = Capabilities {
+            cell: Some((17, 37)),
+            ..Capabilities::default()
+        };
+        assert_eq!(
+            MapMode::Sixel.resolve(true, || capabilities),
+            Map::Image(Image::Sixel((17, 37)))
+        );
+        assert_eq!(MapMode::Auto.resolve(true, || capabilities), Map::Text);
+        assert_eq!(
+            MapMode::Sixel.resolve(true, Capabilities::default),
+            Map::Image(Image::Sixel(WINDOWS_TERMINAL_CELL))
+        );
+    }
+
+    #[test]
     fn detects_kitty_and_sixel_independently() {
         let mut replies = Replies::default();
         for response in [
@@ -434,11 +453,12 @@ mod platform {
     };
 
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
         System::{
             Console::{
-                GetConsoleWindow, GetStdHandle, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW,
-                ReadConsoleInputW, STD_INPUT_HANDLE,
+                ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode, GetConsoleWindow, GetStdHandle,
+                INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, ReadConsoleInputW, STD_INPUT_HANDLE,
+                SetConsoleMode,
             },
             Diagnostics::ToolHelp::{
                 CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -457,11 +477,49 @@ mod platform {
         terminal_host() || terminal_ancestor(std::process::id())
     }
 
+    struct VtInput {
+        handle: HANDLE,
+        previous_mode: u32,
+    }
+
+    impl VtInput {
+        fn enable(handle: HANDLE) -> Option<Self> {
+            let mut previous_mode = 0;
+            // SAFETY: The handle is borrowed from the console and previous_mode is writable.
+            if unsafe { GetConsoleMode(handle, &mut previous_mode) } == 0
+                || previous_mode & ENABLE_VIRTUAL_TERMINAL_INPUT != 0
+            {
+                return None;
+            }
+            // SAFETY: The same console handle is valid for setting the input mode.
+            if unsafe { SetConsoleMode(handle, previous_mode | ENABLE_VIRTUAL_TERMINAL_INPUT) } == 0
+            {
+                return None;
+            }
+            Some(Self {
+                handle,
+                previous_mode,
+            })
+        }
+    }
+
+    impl Drop for VtInput {
+        fn drop(&mut self) {
+            // SAFETY: The borrowed input handle remains valid during the probe.
+            unsafe { SetConsoleMode(self.handle, self.previous_mode) };
+        }
+    }
+
     pub(super) fn query() -> Replies {
         let mut replies = Replies::default();
         // SAFETY: The standard handle is borrowed from Windows.
         let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE || send_query().is_err() {
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return replies;
+        }
+        // Preserve terminal replies as escape sequences during the probe.
+        let _vt_input = VtInput::enable(handle);
+        if send_query().is_err() {
             return replies;
         }
 

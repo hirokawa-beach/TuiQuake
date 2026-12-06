@@ -1545,7 +1545,7 @@ pub fn run(
         };
         map
     } else if map_override.is_some() {
-        mode.resolve(true, Capabilities::default)
+        mode.resolve(true, || capabilities)
     } else {
         mode.supported(&capabilities).unwrap_or(Map::Braille)
     };

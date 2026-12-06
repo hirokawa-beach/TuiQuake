@@ -252,7 +252,7 @@ fn startup_picker_fits_and_keeps_the_selected_renderer_visible() {
     let wide = map_picker(&options, 1, display);
     assert!(wide.text.contains(LOGO[0]));
     assert!(wide.text.contains("▸ [2] Kitty"));
-    assert!(wide.text.contains("Unicode Braille  非推奨/表示調節中"));
+    assert!(wide.text.contains("Unicode Braille"));
     let border = wide.text.lines().find(|line| line.contains("╭")).unwrap();
     assert_eq!(border.find('╭'), Some((display.columns - 1 - 60) / 2));
 
@@ -271,7 +271,7 @@ fn startup_picker_fits_and_keeps_the_selected_renderer_visible() {
         let frame = map_picker(&options, 2, display);
         assert!(frame.text.contains("▸ [3]"), "{columns} × {rows}");
         if columns >= 25 {
-            assert!(frame.text.contains("非推奨"), "{columns} × {rows}");
+            assert!(frame.text.contains("Braille"), "{columns} × {rows}");
         }
         assert!(frame.text.lines().count() <= rows);
         assert!(frame.text.lines().all(|line| styled_width(line) < columns));

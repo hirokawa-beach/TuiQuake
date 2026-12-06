@@ -36,7 +36,7 @@ const HELP: &str = "TuiQuake  日本の地震・緊急地震速報をターミ�
   --color <auto|always|never>   テキストの色
   --map <auto|sixel|kitty|braille|text>
                               地図の描画方式（TUI の auto は起動時に選択）
-                              braille / text は非推奨。観測点は一覧で表示
+                              text は非推奨。braille / text の観測点は一覧で表示
   -h, --help                   ヘルプを表示
   -V, --version                バージョンを表示
 ";

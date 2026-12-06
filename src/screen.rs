@@ -1281,12 +1281,7 @@ pub fn map_picker(options: &[Map], selected: usize, display: Display) -> Frame {
             let prefix = format!("{marker} [{}] ", index + 1);
             let available = inner.saturating_sub(prefix.width());
             let label = if map == Map::Braille && available < map.label().width() {
-                let short = "Braille 非推奨";
-                if available >= short.width() {
-                    short
-                } else {
-                    "Braille"
-                }
+                "Braille"
             } else {
                 map.label()
             };

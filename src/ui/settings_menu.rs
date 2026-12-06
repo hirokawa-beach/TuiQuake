@@ -92,7 +92,7 @@ impl Field {
                 .map(|mode| {
                     let label = match mode {
                         MapMode::Auto => "自動",
-                        MapMode::Braille => "Braille 非推奨",
+                        MapMode::Braille => "Braille",
                         MapMode::Text => "文字 非推奨",
                         _ => mode.label(),
                     };
@@ -450,7 +450,7 @@ mod tests {
             );
             assert!(frame.text.contains("[自動]"));
             assert!(frame.text.contains("Kitty ×"));
-            assert!(frame.text.contains("Braille 非推奨"));
+            assert!(frame.text.contains("Braille"));
             assert!(frame.text.contains("文字 非推奨"));
             assert!(frame.text.contains("使用中  Sixel"));
             assert!(frame.text.contains("保存しました"));

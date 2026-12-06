@@ -200,8 +200,8 @@ impl Renderer {
         };
         let rows = map_height - 2;
         let map_cols = map_width - 2;
-        let text_map = self.render_map(display.map, (map_cols, rows), |atlas, raster, cell| {
-            atlas.draw_tsunami(raster, coasts, view, cell.is_some())
+        let text_map = self.render_map(display.map, (map_cols, rows), |atlas, raster, mode| {
+            atlas.draw_tsunami(raster, coasts, view, mode.image().is_some())
         });
         self.frame.map_row = header.len() + 2;
         self.frame.map_col = 2;

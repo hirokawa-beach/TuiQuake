@@ -1,5 +1,6 @@
 use super::{
-    Extent, Location, P_WAVE, P_WAVE_OUTLINE, Raster, S_WAVE, S_WAVE_OUTLINE, project, travel_times,
+    Extent, Location, Map, P_WAVE, P_WAVE_OUTLINE, Raster, S_WAVE, S_WAVE_OUTLINE, SEA, project,
+    travel_times,
 };
 
 // Constant-speed teaching model for the fictional demo.
@@ -32,9 +33,20 @@ impl Raster {
         center: Location,
         wavefront: Wavefront,
         extent: Extent,
-        image_cell: Option<(usize, usize)>,
+        mode: Map,
     ) {
-        let outline = image_cell.map(|(width, height)| (width.min(height) / 6).clamp(1, 3));
+        let outline = mode.image().map(|image| {
+            let (width, height) = image.cell();
+            (width.min(height) / 6).clamp(1, 3)
+        });
+        let size = (self.width, self.height);
+        let pixels = if mode == Map::Braille {
+            self.waves.resize(self.pixels.len(), SEA);
+            self.waves.fill(SEA);
+            &mut self.waves
+        } else {
+            &mut self.pixels
+        };
         let (sin_lat, cos_lat) = center.lat.to_radians().sin_cos();
         let colors = [(P_WAVE, P_WAVE_OUTLINE), (S_WAVE, S_WAVE_OUTLINE)];
         for (radius, (color, outline_color)) in wavefront.0.into_iter().zip(colors) {
@@ -61,9 +73,9 @@ impl Raster {
             for bearing in 1..=360 {
                 let to = point(bearing);
                 if let Some(outline) = outline {
-                    self.stroke_line(from, to, outline, outline_color);
+                    Self::stroke_line(pixels, size, from, to, outline, outline_color);
                 }
-                self.stroke_line(from, to, 0, color);
+                Self::stroke_line(pixels, size, from, to, 0, color);
                 from = to;
             }
         }
@@ -92,11 +104,23 @@ mod tests {
             north: y + 2.0,
             step: 0.01,
         };
-        raster.draw_wavefront(center, wavefront, extent, None);
+        raster.draw_wavefront(center, wavefront, extent, Map::Text);
         assert!(raster.pixels.contains(&P_WAVE));
         assert!(raster.pixels.contains(&S_WAVE));
         assert!(!raster.pixels.contains(&P_WAVE_OUTLINE));
         assert!(!raster.pixels.contains(&S_WAVE_OUTLINE));
+
+        let mut braille = Raster::default();
+        braille.resize(raster.width, raster.height);
+        braille.pixels.fill(super::super::WARNING);
+        braille.draw_wavefront(center, wavefront, extent, Map::Braille);
+        assert!(
+            braille
+                .pixels
+                .iter()
+                .all(|&pixel| pixel == super::super::WARNING)
+        );
+        assert_eq!(braille.waves, raster.pixels);
 
         let wave_pixels = |raster: &Raster, color| {
             raster
@@ -107,7 +131,12 @@ mod tests {
         };
         let counts = [P_WAVE, S_WAVE].map(|color| wave_pixels(&raster, color));
         raster.pixels.fill(super::super::WARNING);
-        raster.draw_wavefront(center, wavefront, extent, Some((15, 31)));
+        raster.draw_wavefront(
+            center,
+            wavefront,
+            extent,
+            Map::Image(crate::graphics::Image::Sixel((15, 31))),
+        );
         assert_eq!(
             [P_WAVE, S_WAVE].map(|color| wave_pixels(&raster, color)),
             counts

@@ -57,6 +57,15 @@ fn color_quadrants(quadrants: [Rgb; 4]) -> (char, Rgb, Rgb) {
     (QUADRANTS[best.1], best.2, best.3)
 }
 
+fn marker_glyph(marker: Color, colors: bool) -> char {
+    match marker {
+        map::ASSUMED_EPICENTER => map::plain(marker),
+        map::EPICENTER if colors => '✚',
+        map::EPICENTER => '+',
+        _ => '●',
+    }
+}
+
 pub(super) fn text_cell(
     pixels: [[Color; SAMPLES_PER_QUADRANT as usize]; 4],
     marker: Option<Color>,
@@ -64,12 +73,7 @@ pub(super) fn text_cell(
 ) -> (char, Rgb, Rgb) {
     let sea = PALETTE[map::SEA as usize];
     if let Some(marker) = marker {
-        let glyph = match marker {
-            map::ASSUMED_EPICENTER => map::plain(marker),
-            map::EPICENTER if colors => '✚',
-            map::EPICENTER => '+',
-            _ => '●',
-        };
+        let glyph = marker_glyph(marker, colors);
         let land = pixels.iter().flatten().filter(|&&p| p >= map::LAND).count();
         let paper = if land >= usize::from(SAMPLES_PER_QUADRANT * 2) {
             PALETTE[map::LAND as usize]
@@ -127,31 +131,44 @@ pub(super) fn text_cell(
 }
 
 const BRAILLE_DOTS: [u8; 8] = [1, 8, 2, 16, 4, 32, 64, 128];
+const BRAILLE_FOREIGN: Rgb = (76, 101, 112);
+const LAST_REGION: Color = map::STATION - 1;
 
-pub(super) fn braille_cell(pixels: [[Color; 4]; 8], colors: bool) -> (char, Rgb, Rgb) {
-    if let Some(wave) = pixels
-        .iter()
-        .flatten()
-        .copied()
-        .filter(|&color| color >= map::P_WAVE)
-        .max()
-    {
-        let sea = map_ink(map::SEA);
-        if !colors {
-            return (map::plain(wave), sea, sea);
-        }
-        let dots = pixels
-            .iter()
-            .zip(BRAILLE_DOTS)
-            .filter_map(|(samples, dot)| samples.contains(&wave).then_some(dot))
-            .fold(0, |mask, dot| mask | dot);
-        let glyph = char::from_u32(0x2800 + u32::from(dots)).unwrap();
-        return (glyph, map_ink(wave), sea);
+fn braille_glyph(dots: u8) -> char {
+    if dots == 0 {
+        ' '
+    } else {
+        char::from_u32(0x2800 + u32::from(dots)).unwrap()
     }
+}
+
+pub(super) fn braille_marker(marker: Color) -> (char, Rgb, Rgb) {
+    let background = if marker == map::ASSUMED_EPICENTER {
+        (225, 203, 255)
+    } else {
+        map_ink(marker)
+    };
+    (marker_glyph(marker, false), map_ink(map::SEA), background)
+}
+
+pub(super) fn braille_cell(
+    pixels: [[Color; 4]; 8],
+    waves: [Color; 8],
+    marker: Option<Color>,
+    colors: bool,
+) -> (char, Rgb, Rgb) {
+    if let Some(marker) = marker {
+        return braille_marker(marker);
+    }
+    let sea = map_ink(map::SEA);
     let mut land = 0;
     let mut small_islands = 0;
     let mut surrounding = 0;
-    let mut area = None;
+    let mut domestic_samples = 0;
+    let mut foreign_samples = 0;
+    let mut features = [0u8; PALETTE.len()];
+    let mut region_samples = [0u8; (LAST_REGION - map::REGION + 1) as usize];
+    let mut uncolored = 0;
     for (samples, dot) in pixels.into_iter().zip(BRAILLE_DOTS) {
         let mut domestic = 0;
         let mut foreign = 0;
@@ -159,18 +176,25 @@ pub(super) fn braille_cell(pixels: [[Color; 4]; 8], colors: bool) -> (char, Rgb,
             match color {
                 map::SEA => {}
                 map::SURROUNDINGS => foreign += 1,
-                _ => {
+                map::LAND => {
                     domestic += 1;
-                    if color >= map::WARNING
-                        && area.is_none_or(|old| {
-                            color == map::WARNING || (old != map::WARNING && color > old)
-                        })
-                    {
-                        area = Some(color);
-                    }
+                    uncolored += 1;
+                }
+                map::REGION..=LAST_REGION => {
+                    domestic += 1;
+                    region_samples[(color - map::REGION) as usize] += 1;
+                }
+                map::WARNING => {
+                    domestic += 1;
+                    features[color as usize] |= dot;
+                }
+                _ => {
+                    features[color as usize] |= dot;
                 }
             }
         }
+        domestic_samples += domestic;
+        foreign_samples += foreign;
         if domestic >= 2 {
             land |= dot;
         } else if domestic == 1 {
@@ -180,29 +204,67 @@ pub(super) fn braille_cell(pixels: [[Color; 4]; 8], colors: bool) -> (char, Rgb,
             surrounding |= dot;
         }
     }
-    let sea = map_ink(map::SEA);
-    if !colors {
-        if let Some(area) =
-            area.filter(|&area| area == map::WARNING || area >= map::TSUNAMI_FORECAST)
-        {
-            return (map::plain(area), sea, sea);
-        }
-        surrounding &= 0x95;
-    }
     if land == 0 {
         land = small_islands;
     }
-    let (dots, ink) = if land == 0 {
-        (surrounding, map::SURROUNDINGS)
+    let paper = if domestic_samples >= 16 {
+        PALETTE[map::LAND as usize]
+    } else if foreign_samples >= 16 {
+        PALETTE[map::SURROUNDINGS as usize]
     } else {
-        (land, area.unwrap_or(map::LAND))
+        sea
     };
-    let glyph = if dots == 0 {
-        ' '
+    if let Some(wave) = waves.into_iter().max().filter(|&wave| wave != map::SEA) {
+        let wave_dots = waves
+            .into_iter()
+            .zip(BRAILLE_DOTS)
+            .fold(
+                0,
+                |mask, (color, dot)| {
+                    if color == wave { mask | dot } else { mask }
+                },
+            );
+        let terrain = land | surrounding;
+        // Preserve the coast's silhouette in mixed cells. Over solid ground,
+        // the background carries the land color and the dots trace the wave.
+        let (glyph, background) = match (colors, terrain) {
+            (false, 0 | u8::MAX) => (map::plain(wave), sea),
+            (true, u8::MAX) => (braille_glyph(wave_dots), paper),
+            _ => (braille_glyph(terrain | wave_dots), sea),
+        };
+        return (glyph, map_ink(wave), background);
+    }
+    let coast = (map::TSUNAMI_FORECAST..=map::TSUNAMI_MAJOR_WARNING)
+        .rev()
+        .find(|&color| features[color as usize] != 0);
+    let warning = (features[map::WARNING as usize] != 0).then_some(map::WARNING);
+    if !colors {
+        if let Some(feature) = coast.or(warning) {
+            return (map::plain(feature), sea, sea);
+        }
+        surrounding &= 0x95;
     } else {
-        char::from_u32(0x2800 + u32::from(dots)).unwrap()
+        if let Some(coast) = coast {
+            return (braille_glyph(features[coast as usize]), map_ink(coast), sea);
+        }
+        // All the dots share one ink. Choose the dominant region color while
+        // keeping the land mask and the same paper as uncolored cells.
+        let region = region_samples
+            .into_iter()
+            .enumerate()
+            .max_by_key(|&(_, count)| count)
+            .filter(|&(_, count)| count != 0 && count >= uncolored)
+            .map(|(index, _)| map::REGION + index as u8);
+        if let Some(area) = warning.or(region) {
+            return (braille_glyph(land), map_ink(area), sea);
+        }
+    }
+    let (dots, ink) = if land != 0 {
+        (land, map_ink(map::LAND))
+    } else {
+        (surrounding, BRAILLE_FOREIGN)
     };
-    (glyph, map_ink(ink), sea)
+    (braille_glyph(dots), ink, sea)
 }
 
 pub(super) fn text_row(out: &mut String, raster: &Raster, row: usize, colors: bool, braille: bool) {
@@ -213,7 +275,8 @@ pub(super) fn text_row(out: &mut String, raster: &Raster, row: usize, colors: bo
     let half_width = TEXT_CELL_WIDTH / 2;
     let half_height = TEXT_CELL_HEIGHT / 2;
     for (column, &marker) in raster.markers[row * width..][..width].iter().enumerate() {
-        let sample = |x, y| raster.pixels[offset + y * raster.width + column * TEXT_CELL_WIDTH + x];
+        let index = |x, y| offset + y * raster.width + column * TEXT_CELL_WIDTH + x;
+        let sample = |x, y| raster.pixels[index(x, y)];
         let (glyph, ink, paper) = if let Some(Some(label)) = raster.labels.get(row * width + column)
         {
             (
@@ -221,13 +284,20 @@ pub(super) fn text_row(out: &mut String, raster: &Raster, row: usize, colors: bo
                 map_ink(map::SEA),
                 PALETTE[label.color as usize],
             )
-        } else if braille && marker.is_none() {
-            let dots = std::array::from_fn(|dot| {
+        } else if braille {
+            let dot_indices = std::array::from_fn(|dot| {
                 let left = dot % 2 * 2;
                 let top = dot / 2 * 2;
-                std::array::from_fn(|point| sample(left + point % 2, top + point / 2))
+                std::array::from_fn(|point| index(left + point % 2, top + point / 2))
             });
-            braille_cell(dots, colors)
+            let dots = dot_indices.map(|indices| indices.map(|i| raster.pixels[i]));
+            let waves = if raster.waves.is_empty() {
+                [map::SEA; 8]
+            } else {
+                dot_indices
+                    .map(|indices| indices.map(|i| raster.waves[i]).into_iter().max().unwrap())
+            };
+            braille_cell(dots, waves, marker, colors)
         } else {
             let pixels = std::array::from_fn(|quarter| {
                 let left = quarter % 2 * half_width;

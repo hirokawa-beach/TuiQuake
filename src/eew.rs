@@ -50,6 +50,7 @@ pub struct State {
     notice: Option<(String, bool)>,
     latest: Option<(Stamp, bool)>,
     sound: Option<Cue>,
+    pending_focus: Vec<String>,
     pub forecast_minimum: ForecastMinimum,
 }
 
@@ -134,6 +135,15 @@ impl State {
 
     pub fn take_sound(&mut self) -> Option<Cue> {
         self.sound.take()
+    }
+
+    pub fn take_focus(&mut self) -> Option<String> {
+        let pending = std::mem::take(&mut self.pending_focus);
+        pending.into_iter().rfind(|id| {
+            self.reports().any(|report| {
+                !report.eew_cancelled && report.eew_event_id.as_deref() == Some(id.as_str())
+            })
+        })
     }
 
     pub fn disconnect(&mut self) {
@@ -236,13 +246,16 @@ impl State {
         };
         let event = &mut self.seen[index];
         event.last = event.last.max(Some(order));
-        Self::record_event(
+        let new_warning = Self::record_event(
             event,
             &mut report,
             issued,
             self.forecast_minimum,
             &mut self.sound,
         );
+        if !report.eew_cancelled && (previous.is_none() || new_warning) {
+            self.pending_focus.push(event.id.clone());
+        }
         if late_warning && let Some(active) = &mut event.active {
             let active = &mut active.bulletin;
             let changed = active.eew_warning_issued != report.eew_warning_issued
@@ -312,15 +325,16 @@ impl State {
         issued: Stamp,
         minimum: ForecastMinimum,
         sound: &mut Option<Cue>,
-    ) {
+    ) -> bool {
+        let warned = report.has_eew_warning();
+        let already_warned = event.warning_issued.is_some() || !event.warning_areas.is_empty();
+        let new_warning = !report.eew_cancelled && warned && !already_warned;
         if report.eew_cancelled {
             event.cancelled = true;
             event.warning_issued = None;
             event.warning_areas.clear();
         } else {
-            let warned = report.has_eew_warning();
-            let already_warned = event.warning_issued.is_some() || !event.warning_areas.is_empty();
-            if warned && !already_warned {
+            if new_warning {
                 *sound = Some(Cue::Warning);
             } else if !warned
                 && !already_warned
@@ -346,6 +360,7 @@ impl State {
         }
         report.eew_warning_issued = event.warning_issued;
         report.warning_areas.clone_from(&event.warning_areas);
+        new_warning
     }
 }
 

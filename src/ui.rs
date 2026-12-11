@@ -547,6 +547,7 @@ pub struct App {
     history_error: Option<String>,
     eew: eew::State,
     eew_selection: Option<String>,
+    auto_select_eew: bool,
     tsunami: TsunamiTab,
     demo: DemoState,
     examples: examples::Examples,
@@ -587,6 +588,7 @@ impl App {
             history_error: None,
             eew: eew::State::default(),
             eew_selection: None,
+            auto_select_eew: false,
             tsunami: TsunamiTab::default(),
             demo: DemoState::new(delay),
             examples: examples::Examples::default(),
@@ -1055,6 +1057,7 @@ impl App {
                 }
                 Reply::SnapshotComplete => {
                     self.eew.take_sound();
+                    self.eew.take_focus();
                 }
                 Reply::Live(LiveUpdate::ManualQuakeRefresh) => {
                     self.details.next = now;
@@ -1108,6 +1111,17 @@ impl App {
                 .any(|report| report.eew_event_id.as_deref() == Some(id))
         {
             self.eew_selection = None;
+        }
+        if let Some(id) = self.eew.take_focus()
+            && self.auto_select_eew
+        {
+            self.help_scroll = None;
+            self.examples.open = false;
+            self.eew_selection = Some(id);
+            if self.tab != Tab::Eew {
+                self.change_tab(Tab::Eew);
+            }
+            changed = true;
         }
         if self.tab == Tab::Eew && (eew_changed || expired) {
             let selected = self
@@ -1699,6 +1713,7 @@ pub fn run(
         return Ok(());
     }
     let mut app = App::start(client, delay, national || settings.saved.national);
+    app.auto_select_eew = true;
     app.set_forecast_minimum(settings.saved.eew_forecast_minimum);
     app.check_for_update();
     app.layer = settings.saved.layer;

@@ -257,6 +257,85 @@ fn live_wavefront_tracks_wolfx_time_and_disappears_on_disconnect_or_cancellation
 }
 
 #[test]
+fn live_eew_opens_tab_on_first_report_and_first_warning() {
+    let now = Instant::now();
+    let utc = chrono::Utc::now();
+    let mut app = App::new(Client::new(), Duration::from_secs(2), false);
+    app.details.next = now + Duration::from_secs(60);
+    app.auto_select_eew = true;
+    app.change_tab(Tab::Settings);
+    app.examples.open();
+    let mut report = Bulletin {
+        eew: true,
+        eew_event_id: Some("live".into()),
+        eew_serial: Some(1),
+        issued: Some(utc.fixed_offset()),
+        ..Bulletin::default()
+    };
+    let send_report = |app: &App, report: &Bulletin| {
+        app.send
+            .send(Reply::Live(LiveUpdate::Eew(Box::new(report.clone()))))
+            .unwrap();
+    };
+    send_report(&app, &report);
+    app.update(now);
+    assert!(app.tab == Tab::Settings);
+
+    app.send
+        .send(Reply::Live(LiveUpdate::Clock(
+            Provider::Wolfx,
+            ServerClock { utc, received: now },
+        )))
+        .unwrap();
+    assert!(app.update(now));
+    assert!(app.tab == Tab::Eew);
+    assert!(!app.examples.open);
+    assert_eq!(app.take_eew_sound(), None);
+
+    app.change_tab(Tab::Tsunami);
+    report.eew_serial = Some(2);
+    send_report(&app, &report);
+    app.update(now);
+    assert!(app.tab == Tab::Tsunami);
+
+    app.help_scroll = Some(0);
+    report.eew_serial = Some(3);
+    report.warning = true;
+    send_report(&app, &report);
+    assert!(app.update(now));
+    assert!(app.tab == Tab::Eew && app.help_scroll.is_none());
+    assert!(app.selected_eew().unwrap().warning);
+}
+
+#[test]
+fn cached_expired_and_cancelled_eew_leave_current_tab_open() {
+    let now = Instant::now();
+    let utc = chrono::Utc::now();
+    let mut app = App::new(Client::new(), Duration::from_secs(2), false);
+    app.details.next = now + Duration::from_secs(60);
+    app.auto_select_eew = true;
+    let report = |id: &str, age: i64, cancelled| Bulletin {
+        eew: true,
+        eew_event_id: Some(id.into()),
+        issued: Some((utc - chrono::TimeDelta::seconds(age)).fixed_offset()),
+        eew_cancelled: cancelled,
+        ..Bulletin::default()
+    };
+    for update in [
+        LiveUpdate::Snapshot(vec![
+            LiveUpdate::Clock(Provider::Wolfx, ServerClock { utc, received: now }),
+            LiveUpdate::Eew(Box::new(report("cached", 1, false))),
+        ]),
+        LiveUpdate::Eew(Box::new(report("expired", 120, false))),
+        LiveUpdate::Eew(Box::new(report("cancelled", 1, true))),
+    ] {
+        app.send.send(Reply::Live(update)).unwrap();
+        app.update(now);
+        assert!(app.tab == Tab::Quake);
+    }
+}
+
+#[test]
 fn live_eew_alert_changes_refresh_the_quake_menu_and_match_by_id() {
     let now = Instant::now();
     let mut app = App::new(Client::new(), Duration::from_secs(2), false);

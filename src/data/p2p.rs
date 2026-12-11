@@ -92,7 +92,7 @@ fn read_quake(packet: &Value) -> Option<Report> {
             name: name.into(),
             origin,
             issued,
-            tsunami_notice,
+            tsunami_notice: tsunami_notice.map(str::to_owned),
             epicenter: epicenter(&hypocenter["longitude"], &hypocenter["latitude"]),
             magnitude: magnitude(&hypocenter["magnitude"]).unwrap_or_default(),
             depth: depth(&hypocenter["depth"]),

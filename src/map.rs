@@ -3,7 +3,10 @@ use std::{
     fmt::Write,
 };
 
-use crate::data::{Bulletin, Location, Result};
+use crate::{
+    data::{Bulletin, Location, Result},
+    graphics::Map,
+};
 
 mod travel_times;
 mod tsunami;
@@ -18,22 +21,26 @@ pub const LAND: Color = 1;
 pub const SURROUNDINGS: Color = 2;
 pub const WARNING: Color = 3;
 pub const EPICENTER: Color = 4;
-pub const REGION: Color = 5;
-pub const STATION: Color = 14;
-pub const TSUNAMI_FORECAST: Color = 23;
-const TSUNAMI_ADVISORY: Color = 24;
-const TSUNAMI_WARNING: Color = 25;
-const TSUNAMI_MAJOR_WARNING: Color = 26;
+pub const ASSUMED_EPICENTER: Color = 5;
+pub const REGION: Color = 6;
+pub const STATION: Color = 15;
+pub const TSUNAMI_FORECAST: Color = 24;
+const TSUNAMI_ADVISORY: Color = 25;
+const TSUNAMI_WARNING: Color = 26;
+pub(crate) const TSUNAMI_MAJOR_WARNING: Color = 27;
 pub const TEXT_CELL_WIDTH: usize = 4;
 pub const TEXT_CELL_HEIGHT: usize = 8;
 pub(crate) const SHORT_INTENSITIES: [&str; 9] = ["1", "2", "3", "4", "5-", "5+", "6-", "6+", "7"];
-pub const P_WAVE: Color = 27;
-pub const S_WAVE: Color = 28;
-pub const PALETTE: [Rgb; 29] = [
+const P_WAVE_OUTLINE: Color = 28;
+const S_WAVE_OUTLINE: Color = 29;
+pub const P_WAVE: Color = 30;
+pub const S_WAVE: Color = 31;
+pub const PALETTE: [Rgb; 32] = [
     (15, 27, 42),
     (54, 91, 98),
     (36, 55, 66),
     (231, 117, 48),
+    (255, 95, 130),
     (255, 95, 130),
     (40, 96, 131),
     (28, 128, 104),
@@ -57,8 +64,10 @@ pub const PALETTE: [Rgb; 29] = [
     (255, 222, 94),
     (255, 74, 83),
     (195, 95, 255),
+    (34, 104, 150),
+    (153, 55, 111),
     (85, 213, 252),
-    (246, 104, 207),
+    (255, 155, 226),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -540,8 +549,9 @@ impl Atlas {
         sequence: &[Bulletin],
         layer: Layer,
         mut view: View,
-        image_cell: Option<(usize, usize)>,
+        mode: Map,
     ) -> View {
+        let image_cell = mode.image().map(|image| image.cell());
         let image = image_cell.is_some();
         let extent = self.extent(bulletin, sequence, &mut view, raster.width, raster.height);
         let mut colors = vec![LAND; self.regions.len()];
@@ -553,7 +563,9 @@ impl Atlas {
                     .zip(area.level.index())
                 {
                     colors[index] = REGION + level;
-                    if let Some(position) = self.label_positions[index] {
+                    if mode != Map::Braille
+                        && let Some(position) = self.label_positions[index]
+                    {
                         labels.push((position, level));
                     }
                 }
@@ -579,7 +591,7 @@ impl Atlas {
         }
         self.draw_base(raster, extent, colors.into_iter(), image);
         if let Some((wavefront, center)) = view.wavefront.zip(bulletin.epicenter) {
-            raster.draw_wavefront(center, wavefront, extent);
+            raster.draw_wavefront(center, wavefront, extent, mode);
         }
         if image && layer == Layer::Stations {
             for point in bulletin.stations.iter().rev() {
@@ -594,7 +606,7 @@ impl Atlas {
             raster.place_labels(&labels, bulletin.epicenter, extent, cell, image);
         }
         if let Some(where_) = bulletin.epicenter {
-            raster.mark(where_, EPICENTER, extent, image);
+            raster.mark(where_, epicenter_color(bulletin), extent, image);
         }
         view
     }
@@ -607,6 +619,7 @@ impl Atlas {
         image: bool,
     ) {
         raster.pixels.fill(SEA);
+        raster.waves.clear();
         raster.labels.clear();
         if !image {
             raster.markers.resize(
@@ -651,6 +664,7 @@ pub struct Raster {
     pub width: usize,
     pub height: usize,
     pub pixels: Vec<Color>,
+    pub(crate) waves: Vec<Color>,
     pub markers: Vec<Option<Color>>,
     pub labels: Vec<Option<LabelCell>>,
     scanlines: Vec<Vec<f64>>,
@@ -659,12 +673,19 @@ pub struct Raster {
 }
 
 impl Raster {
-    fn stroke_line(&mut self, from: [f64; 2], to: [f64; 2], radius: usize, color: Color) {
+    fn stroke_line(
+        pixels: &mut [Color],
+        (width, height): (usize, usize),
+        from: [f64; 2],
+        to: [f64; 2],
+        radius: usize,
+        color: Color,
+    ) {
         let delta = [to[0] - from[0], to[1] - from[1]];
         let mut enter: f64 = 0.0;
         let mut exit: f64 = 1.0;
         // Clip the segment before walking pixels, including when manually zoomed in.
-        for (axis, limit) in [self.width - 1, self.height - 1].into_iter().enumerate() {
+        for (axis, limit) in [width - 1, height - 1].into_iter().enumerate() {
             let d = delta[axis];
             let position = from[axis];
             if d == 0.0 {
@@ -681,15 +702,15 @@ impl Raster {
         if enter > exit {
             return;
         }
-        let pixels = ((exit - enter) * delta[0].abs().max(delta[1].abs())).ceil() as usize;
-        for index in 0..=pixels {
-            let at = enter + (exit - enter) * index as f64 / pixels.max(1) as f64;
-            let x = ((from[0] + at * delta[0]).round() as usize).min(self.width - 1);
-            let y = ((from[1] + at * delta[1]).round() as usize).min(self.height - 1);
-            for y in y.saturating_sub(radius)..=(y + radius).min(self.height - 1) {
-                let start = y * self.width + x.saturating_sub(radius);
-                let end = y * self.width + (x + radius).min(self.width - 1);
-                for pixel in &mut self.pixels[start..=end] {
+        let steps = ((exit - enter) * delta[0].abs().max(delta[1].abs())).ceil() as usize;
+        for index in 0..=steps {
+            let at = enter + (exit - enter) * index as f64 / steps.max(1) as f64;
+            let x = ((from[0] + at * delta[0]).round() as usize).min(width - 1);
+            let y = ((from[1] + at * delta[1]).round() as usize).min(height - 1);
+            for y in y.saturating_sub(radius)..=(y + radius).min(height - 1) {
+                let start = y * width + x.saturating_sub(radius);
+                let end = y * width + (x + radius).min(width - 1);
+                for pixel in &mut pixels[start..=end] {
                     *pixel = (*pixel).max(color);
                 }
             }
@@ -869,31 +890,40 @@ impl Raster {
             let col = x as usize / TEXT_CELL_WIDTH;
             let row = y as usize / TEXT_CELL_HEIGHT;
             let marker = &mut self.markers[row * (self.width / TEXT_CELL_WIDTH) + col];
-            if marker.is_none_or(|previous| color == EPICENTER || color > previous) {
+            if marker.is_none_or(|previous| {
+                matches!(color, EPICENTER | ASSUMED_EPICENTER) || color > previous
+            }) {
                 *marker = Some(color);
             }
             return;
         }
-        let radius = if color == EPICENTER { 5 } else { 4 };
+        let radius = match color {
+            ASSUMED_EPICENTER => 6,
+            EPICENTER => 5,
+            _ => 4,
+        };
         for row in (y - radius).max(0)..=(y + radius).min(height - 1) {
             for col in (x - radius).max(0)..=(x + radius).min(width - 1) {
                 let dx = (col - x).abs();
                 let dy = (row - y).abs();
                 let distance = dx * dx + dy * dy;
-                let fill = if color == EPICENTER && dx.min(dy) <= 2 {
-                    if dx.min(dy) == 2 || dx.max(dy) == radius {
-                        SEA
-                    } else {
-                        color
+                let fill = match color {
+                    ASSUMED_EPICENTER => match distance {
+                        9..=25 => color,
+                        26..=36 => SEA,
+                        _ => continue,
+                    },
+                    EPICENTER if dx.min(dy) <= 2 => {
+                        if dx.min(dy) == 2 || dx.max(dy) == radius {
+                            SEA
+                        } else {
+                            color
+                        }
                     }
-                } else if color != EPICENTER && distance <= radius * radius {
-                    if distance <= (radius - 1) * (radius - 1) {
-                        color
-                    } else {
-                        SEA
-                    }
-                } else {
-                    continue;
+                    EPICENTER => continue,
+                    _ if distance <= (radius - 1) * (radius - 1) => color,
+                    _ if distance <= radius * radius => SEA,
+                    _ => continue,
                 };
                 self.pixels[row as usize * self.width + col as usize] = fill;
             }
@@ -961,13 +991,22 @@ pub fn rgb(out: &mut String, (r, g, b): Rgb, background: bool) {
     write!(out, "\x1b[{channel};2;{r};{g};{b}m").unwrap();
 }
 
+pub fn epicenter_color(bulletin: &Bulletin) -> Color {
+    if bulletin.plum_assumed_hypocenter {
+        ASSUMED_EPICENTER
+    } else {
+        EPICENTER
+    }
+}
+
 pub fn plain(color: Color) -> char {
     match color {
-        SEA => ' ',
+        SEA | P_WAVE_OUTLINE | S_WAVE_OUTLINE => ' ',
         LAND => '░',
         SURROUNDINGS => '·',
         WARNING => '█',
         EPICENTER => '+',
+        ASSUMED_EPICENTER => '○',
         TSUNAMI_MAJOR_WARNING => 'M',
         TSUNAMI_WARNING => 'W',
         TSUNAMI_ADVISORY => 'A',
@@ -1109,7 +1148,7 @@ mod tests {
                 &[],
                 Layer::Regions,
                 view,
-                Some((10, 20)),
+                Map::Image(crate::graphics::Image::Sixel((10, 20))),
             );
             assert_eq!(
                 raster.pixels[(height / 2) * width + width / 2],

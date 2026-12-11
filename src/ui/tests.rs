@@ -1,4 +1,28 @@
 use super::*;
+use crate::data::Client;
+
+#[test]
+fn manual_refresh_cooldown_covers_both_live_tabs() {
+    let now = Instant::now();
+    let mut app = App::new(Client::new(), Duration::from_secs(2), false);
+    let (send, requests) = mpsc::channel();
+    app.queries = Some(send);
+    app.details.requested = false;
+
+    assert!(app.select(KeyCode::Char('r'), 80, now));
+    assert_eq!(requests.try_recv().unwrap(), LiveQuery::Quakes);
+    assert!(!app.details.requested);
+
+    app.change_tab(Tab::Tsunami);
+    assert!(!app.select(KeyCode::Char('r'), 80, now + Duration::from_secs(1)));
+    assert!(requests.try_recv().is_err());
+    assert!(app.select(
+        KeyCode::Char('r'),
+        80,
+        now + data::shared::MANUAL_REFRESH_INTERVAL
+    ));
+    assert_eq!(requests.try_recv().unwrap(), LiveQuery::Tsunami);
+}
 
 #[test]
 fn expired_tsunami_reports_show_no_current_announcement_while_wolfx_is_current() {
@@ -53,7 +77,7 @@ fn update_notification_only_marks_the_about_tab() {
     assert_eq!(about.label, "アプリ情報 ↑更新");
     assert!(about.notice.is_none());
     assert!(items[Tab::Eew.index()].active);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
 }
 
 #[test]
@@ -100,31 +124,43 @@ fn demo_can_change_intensity_and_toggle_forecast_without_losing_warning_areas() 
 }
 
 #[test]
-fn demo_bell_plays_at_start_and_warning_escalation() {
+fn demo_uses_forecast_and_warning_sounds() {
     let now = Instant::now();
     let delay = Duration::from_secs(2);
     let mut app = App::new(Client::new(), delay, false);
     app.details.next = now + Duration::from_secs(60);
     app.change_tab(Tab::Demo);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     assert!(app.select(KeyCode::Char(' '), 80, now));
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
     assert!(app.update(now + delay));
-    assert!(!app.take_eew_bell());
-    assert!(app.update(now + delay * 2));
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
+    let final_report = app.current().unwrap().0.into_owned();
+    assert!(final_report.eew_final);
+    let start = app.demo.wave_seconds(&final_report).unwrap();
+    assert!(app.update(now + delay + Duration::from_millis(500)));
+    assert_eq!(app.demo.wave_seconds(&final_report), Some(start + 0.5));
+    let later = now + delay * 3;
+    assert!(app.update(later));
+    assert_eq!(app.demo.wave_seconds(&final_report), Some(start + 4.0));
+    assert!(app.current().unwrap().0.eew_final);
+    assert!(app.take_eew_sound().is_none());
+    assert!(app.select(KeyCode::Char(' '), 80, later));
+    assert!(app.demo.next.is_none());
+    app.update(later + delay);
+    assert_eq!(app.demo.wave_seconds(&final_report), Some(start + 4.0));
 
     app.select(KeyCode::Char('r'), 80, now);
     app.select(KeyCode::Char('f'), 80, now);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     app.select(KeyCode::Char(' '), 80, now);
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Forecast));
     assert!(app.update(now + delay));
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
     app.select(KeyCode::Char('f'), 80, now);
-    assert!(!app.take_eew_bell());
+    assert!(app.take_eew_sound().is_none());
     app.select(KeyCode::Char('f'), 80, now);
-    assert!(app.take_eew_bell());
+    assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
 }
 
 #[test]
@@ -230,6 +266,85 @@ fn live_wavefront_tracks_wolfx_time_and_disappears_on_disconnect_or_cancellation
     app.update(now + Duration::from_secs(1));
     assert!(app.refresh_live_wavefront(now + Duration::from_secs(1)));
     assert!(app.live_wavefront.is_none());
+}
+
+#[test]
+fn live_eew_opens_tab_on_first_report_and_first_warning() {
+    let now = Instant::now();
+    let utc = chrono::Utc::now();
+    let mut app = App::new(Client::new(), Duration::from_secs(2), false);
+    app.details.next = now + Duration::from_secs(60);
+    app.auto_select_eew = true;
+    app.change_tab(Tab::Settings);
+    app.examples.open();
+    let mut report = Bulletin {
+        eew: true,
+        eew_event_id: Some("live".into()),
+        eew_serial: Some(1),
+        issued: Some(utc.fixed_offset()),
+        ..Bulletin::default()
+    };
+    let send_report = |app: &App, report: &Bulletin| {
+        app.send
+            .send(Reply::Live(LiveUpdate::Eew(Box::new(report.clone()))))
+            .unwrap();
+    };
+    send_report(&app, &report);
+    app.update(now);
+    assert!(app.tab == Tab::Settings);
+
+    app.send
+        .send(Reply::Live(LiveUpdate::Clock(
+            Provider::Wolfx,
+            ServerClock { utc, received: now },
+        )))
+        .unwrap();
+    assert!(app.update(now));
+    assert!(app.tab == Tab::Eew);
+    assert!(!app.examples.open);
+    assert_eq!(app.take_eew_sound(), None);
+
+    app.change_tab(Tab::Tsunami);
+    report.eew_serial = Some(2);
+    send_report(&app, &report);
+    app.update(now);
+    assert!(app.tab == Tab::Tsunami);
+
+    app.help_scroll = Some(0);
+    report.eew_serial = Some(3);
+    report.warning = true;
+    send_report(&app, &report);
+    assert!(app.update(now));
+    assert!(app.tab == Tab::Eew && app.help_scroll.is_none());
+    assert!(app.selected_eew().unwrap().warning);
+}
+
+#[test]
+fn cached_expired_and_cancelled_eew_leave_current_tab_open() {
+    let now = Instant::now();
+    let utc = chrono::Utc::now();
+    let mut app = App::new(Client::new(), Duration::from_secs(2), false);
+    app.details.next = now + Duration::from_secs(60);
+    app.auto_select_eew = true;
+    let report = |id: &str, age: i64, cancelled| Bulletin {
+        eew: true,
+        eew_event_id: Some(id.into()),
+        issued: Some((utc - chrono::TimeDelta::seconds(age)).fixed_offset()),
+        eew_cancelled: cancelled,
+        ..Bulletin::default()
+    };
+    for update in [
+        LiveUpdate::Snapshot(vec![
+            LiveUpdate::Clock(Provider::Wolfx, ServerClock { utc, received: now }),
+            LiveUpdate::Eew(Box::new(report("cached", 1, false))),
+        ]),
+        LiveUpdate::Eew(Box::new(report("expired", 120, false))),
+        LiveUpdate::Eew(Box::new(report("cancelled", 1, true))),
+    ] {
+        app.send.send(Reply::Live(update)).unwrap();
+        app.update(now);
+        assert!(app.tab == Tab::Quake);
+    }
 }
 
 #[test]

@@ -116,7 +116,7 @@ use crate::graphics::{self, Image};
 
 #[test]
 fn reading_names_start_in_the_same_column_at_every_intensity() {
-    let mut bulletin = crate::data::demo().pop().unwrap();
+    let mut bulletin = crate::data::demo_observations();
     bulletin.regions[0].level = Level::Known(4);
     bulletin.regions[1].level = Level::Known(3);
     bulletin.regions[2].level = Level::Other("5弱以上・未入電".into());
@@ -133,7 +133,7 @@ fn reading_names_start_in_the_same_column_at_every_intensity() {
 
 #[test]
 fn station_lists_group_by_prefecture_and_keep_the_heading_when_scrolling() {
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let rows = readings(&bulletin, Layer::Stations, StationGrouping::Prefecture, 70);
     let headings: Vec<_> = rows
         .iter()
@@ -166,7 +166,7 @@ fn station_lists_group_by_prefecture_and_keep_the_heading_when_scrolling() {
 
 #[test]
 fn station_lists_pack_municipalities_by_intensity_and_color_only_the_badge() {
-    let mut bulletin = crate::data::demo().pop().unwrap();
+    let mut bulletin = crate::data::demo_observations();
     bulletin.stations = [
         (3, "芦北町", "芦北町芦北"),
         (2, "津奈木町", "津奈木町小津奈木＊"),
@@ -252,7 +252,7 @@ fn startup_picker_fits_and_keeps_the_selected_renderer_visible() {
     let wide = map_picker(&options, 1, display);
     assert!(wide.text.contains(LOGO[0]));
     assert!(wide.text.contains("▸ [2] Kitty"));
-    assert!(wide.text.contains("Unicode Braille  非推奨/表示調節中"));
+    assert!(wide.text.contains("Unicode Braille"));
     let border = wide.text.lines().find(|line| line.contains("╭")).unwrap();
     assert_eq!(border.find('╭'), Some((display.columns - 1 - 60) / 2));
 
@@ -271,7 +271,7 @@ fn startup_picker_fits_and_keeps_the_selected_renderer_visible() {
         let frame = map_picker(&options, 2, display);
         assert!(frame.text.contains("▸ [3]"), "{columns} × {rows}");
         if columns >= 25 {
-            assert!(frame.text.contains("非推奨"), "{columns} × {rows}");
+            assert!(frame.text.contains("Braille"), "{columns} × {rows}");
         }
         assert!(frame.text.lines().count() <= rows);
         assert!(frame.text.lines().all(|line| styled_width(line) < columns));
@@ -644,6 +644,50 @@ fn eew_assumed_hypocenter_replaces_magnitude_and_depth_in_each_view() {
 }
 
 #[test]
+fn plum_epicenter_is_a_hollow_circle_in_every_map_mode() {
+    let mut renderer = Renderer::new().unwrap();
+    let mut bulletin = crate::data::demo().remove(1);
+    bulletin.plum_assumed_hypocenter = true;
+    for map in [
+        Map::Braille,
+        Map::Text,
+        Map::Image(Image::Sixel((10, 20))),
+        Map::Image(Image::Kitty),
+    ] {
+        let frame = renderer.render(
+            Scene::single(&bulletin, false, "TEST"),
+            Display {
+                columns: 100,
+                rows: 30,
+                colors: false,
+                map,
+            },
+        );
+        assert!(frame.text.contains("○ 仮定震源"), "{map:?}");
+        assert!(!frame.text.contains("+ 仮定震源"), "{map:?}");
+        if !matches!(map, Map::Image(Image::Sixel(_))) {
+            assert_eq!(frame.text.matches('○').count(), 2, "{map:?}");
+        }
+        if map.image().is_some() {
+            let raster = &renderer.image_raster;
+            let top = raster
+                .pixels
+                .iter()
+                .position(|&pixel| pixel == map::ASSUMED_EPICENTER)
+                .unwrap();
+            let center = top + 5 * raster.width;
+            assert_ne!(raster.pixels[center], map::ASSUMED_EPICENTER);
+            assert_eq!(raster.pixels[center - 5], map::ASSUMED_EPICENTER);
+            assert_eq!(raster.pixels[center + 5], map::ASSUMED_EPICENTER);
+            assert_eq!(
+                raster.pixels[center + 5 * raster.width],
+                map::ASSUMED_EPICENTER
+            );
+        }
+    }
+}
+
+#[test]
 fn eew_forecast_map_uses_published_intensity_colors_and_keeps_warning_list() {
     let mut renderer = Renderer::new().unwrap();
     let bulletin = crate::data::demo().remove(1);
@@ -672,7 +716,7 @@ fn eew_forecast_map_uses_published_intensity_colors_and_keeps_warning_list() {
 
 #[test]
 fn earthquake_overview_displays_the_badge_facts_and_event_notices() {
-    let mut bulletin = crate::data::demo().pop().unwrap();
+    let mut bulletin = crate::data::demo_observations();
     bulletin.maximum = Some(Level::Known(0));
     let lines = earthquake_summary(
         &bulletin,
@@ -816,13 +860,141 @@ fn quadrant_map_represents_both_sides_of_a_cell() {
 #[test]
 fn braille_places_dots_in_one_terminal_cell() {
     let [land, sea] = [map::LAND, map::SEA].map(|color| [color; 4]);
+    let waves = [map::SEA; 8];
     assert_eq!(
-        braille_cell([land, sea, land, sea, land, sea, land, sea], true).0,
+        braille_cell(
+            [land, sea, land, sea, land, sea, land, sea],
+            waves,
+            None,
+            true
+        )
+        .0,
         '⡇'
     );
-    let right = braille_cell([sea, land, sea, land, sea, land, sea, land], false).0;
+    let right = braille_cell(
+        [sea, land, sea, land, sea, land, sea, land],
+        waves,
+        None,
+        false,
+    )
+    .0;
     assert_eq!(right, '⢸');
     assert_eq!(right.width(), Some(1));
+}
+
+#[test]
+fn braille_region_colors_keep_the_land_shape_and_sea_background() {
+    let [land, sea] = [map::LAND, map::SEA].map(|color| [color; 4]);
+    let mut dots = [land, sea, land, sea, land, sea, land, sea];
+    let waves = [map::SEA; 8];
+    dots[0][0] = map::WARNING;
+    assert_eq!(
+        braille_cell(dots, waves, None, true),
+        ('⡇', map_ink(map::WARNING), map_ink(map::SEA))
+    );
+    assert_eq!(
+        braille_cell(dots, waves, None, false).0,
+        map::plain(map::WARNING)
+    );
+
+    let weak = [map::REGION; 4];
+    let strong = [map::REGION + 4; 4];
+    let forecast = [weak, sea, weak, sea, strong, sea, land, sea];
+    assert_eq!(
+        braille_cell(forecast, waves, None, true),
+        ('⡇', map_ink(map::REGION), map_ink(map::SEA))
+    );
+    let boundary = [land, land, land, land, land, land, land, strong];
+    assert_eq!(
+        braille_cell(boundary, waves, None, true),
+        ('⣿', map_ink(map::LAND), map_ink(map::SEA))
+    );
+}
+
+#[test]
+fn braille_tsunami_keeps_only_the_highlighted_coast_dots() {
+    let mut coast = [[map::SEA; 4]; 8];
+    let waves = [map::SEA; 8];
+    coast[7][3] = map::TSUNAMI_FORECAST;
+    assert_eq!(
+        braille_cell(coast, waves, None, true),
+        ('⢀', map_ink(map::TSUNAMI_FORECAST), map_ink(map::SEA))
+    );
+    coast[7][3] = map::LAND;
+    assert_eq!(braille_cell(coast, waves, None, true).0, '⢀');
+}
+
+#[test]
+fn braille_wave_preserves_coastline_dots_in_the_same_cell() {
+    let [warning, sea] = [map::WARNING, map::SEA].map(|color| [color; 4]);
+    let coast = [warning, sea, warning, sea, warning, sea, sea, sea];
+    for (wave, letter) in [(map::P_WAVE, 'P'), (map::S_WAVE, 'S')] {
+        let mut waves = [map::SEA; 8];
+        waves[3] = wave;
+        assert_eq!(
+            braille_cell(coast, waves, None, true),
+            ('⠗', map_ink(wave), map_ink(map::SEA))
+        );
+        assert_eq!(braille_cell(coast, waves, None, false).0, '⠗');
+        assert_eq!(
+            braille_cell([warning; 8], waves, None, true),
+            ('⠐', map_ink(wave), PALETTE[map::LAND as usize])
+        );
+        assert_eq!(braille_cell([sea; 8], waves, None, false).0, letter);
+    }
+}
+
+#[test]
+fn braille_eew_map_fits_narrow_and_wide_terminals() {
+    let mut renderer = Renderer::new().unwrap();
+    let mut bulletin = crate::data::demo().remove(1);
+    let menu = ["TuiQuake".into()];
+    for (columns, rows, colors) in [(44, 24, false), (80, 28, true), (166, 46, true)] {
+        let mut scene = Scene {
+            menu: &menu,
+            ..Scene::single(&bulletin, false, "")
+        };
+        scene.view.wavefront = Some(map::Wavefront::demo(40, 18.0));
+        let frame = renderer.render(
+            scene,
+            Display {
+                columns,
+                rows,
+                colors,
+                map: Map::Braille,
+            },
+        );
+        assert!(frame.graphic.is_empty());
+        assert!(frame.text.contains(|c| ('⠁'..='⣿').contains(&c)));
+        assert!(frame.text.contains('+'));
+        assert!(frame.text.lines().count() <= rows);
+        assert!(frame.text.lines().all(|line| styled_width(line) < columns));
+
+        let mut map_text = String::new();
+        for row in 0..renderer.raster.height / map::TEXT_CELL_HEIGHT {
+            super::raster::text_row(&mut map_text, &renderer.raster, row, colors, true);
+        }
+        for wave in [map::P_WAVE, map::S_WAVE] {
+            if colors {
+                let mut ink = String::new();
+                map::rgb(&mut ink, map_ink(wave), false);
+                assert!(map_text.contains(&ink));
+            } else {
+                assert!(map_text.contains(map::plain(wave)));
+            }
+        }
+    }
+    bulletin.plum_assumed_hypocenter = true;
+    let frame = renderer.render(
+        Scene::single(&bulletin, false, ""),
+        Display {
+            columns: 80,
+            rows: 28,
+            colors: true,
+            map: Map::Braille,
+        },
+    );
+    assert!(frame.text.contains('○'));
 }
 
 #[test]
@@ -838,9 +1010,46 @@ fn text_map_keeps_epicenter_and_eew_visible() {
 }
 
 #[test]
+fn braille_epicenter_uses_the_same_one_cell_symbol_on_land_and_sea() {
+    let mut raster = map::Raster::default();
+    raster.resize(map::TEXT_CELL_WIDTH * 3, map::TEXT_CELL_HEIGHT);
+    raster.pixels.fill(map::REGION + 1);
+    for (marker, glyph, background) in [
+        (map::EPICENTER, '+', map_ink(map::EPICENTER)),
+        (map::ASSUMED_EPICENTER, '○', (225, 203, 255)),
+    ] {
+        raster.markers = vec![None, Some(marker), None];
+        let mut row = String::new();
+        super::raster::text_row(&mut row, &raster, 0, true, true);
+        let mut expected = String::new();
+        map::rgb(&mut expected, map_ink(map::SEA), true);
+        map::rgb(&mut expected, map_ink(map::REGION + 1), false);
+        expected.push('⣿');
+        map::rgb(&mut expected, background, true);
+        map::rgb(&mut expected, map_ink(map::SEA), false);
+        expected.push(glyph);
+        map::rgb(&mut expected, map_ink(map::SEA), true);
+        map::rgb(&mut expected, map_ink(map::REGION + 1), false);
+        expected.push('⣿');
+        expected.push_str(super::RESET);
+        assert_eq!(row, expected);
+        assert_eq!(styled_width(&row), 3);
+
+        let land = [map::REGION + 1; 4];
+        let sea = [map::SEA; 4];
+        let waves = [map::SEA; 8];
+        let coast = [land, sea, land, sea, land, sea, land, sea];
+        let expected = (glyph, map_ink(map::SEA), background);
+        assert_eq!(braille_cell(coast, waves, Some(marker), true), expected);
+        assert_eq!(braille_cell([sea; 8], waves, Some(marker), true), expected);
+        assert_eq!(braille_cell(coast, waves, Some(marker), false).0, glyph);
+    }
+}
+
+#[test]
 fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     for map in [
         Map::Braille,
         Map::Text,
@@ -861,7 +1070,10 @@ fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
         } else {
             &renderer.raster
         };
-        assert!(raster.labels.iter().any(Option::is_some));
+        assert_eq!(
+            raster.labels.iter().any(Option::is_some),
+            map != Map::Braille
+        );
 
         let frame = renderer.render(Scene::single(&bulletin, false, "TEST"), display);
         assert!(frame.text.contains("仙台"), "{map:?}");
@@ -893,9 +1105,60 @@ fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
 }
 
 #[test]
+fn braille_keeps_regional_map_while_station_names_stay_in_text() {
+    let mut renderer = Renderer::new().unwrap();
+    let bulletin = crate::data::demo_observations();
+    let display = Display {
+        columns: 100,
+        rows: 30,
+        colors: true,
+        map: Map::Braille,
+    };
+    let mut scene = Scene::single(&bulletin, false, "TEST");
+    scene.layer = Layer::Regions;
+    let regional_zoom = renderer
+        .render(scene, display)
+        .map_view
+        .unwrap()
+        .zoom_factor();
+    let regional_pixels = renderer.raster.pixels.clone();
+    assert!(
+        regional_pixels
+            .iter()
+            .any(|&pixel| (map::REGION..map::STATION).contains(&pixel))
+    );
+
+    let frame = renderer.render(Scene::single(&bulletin, false, "TEST"), display);
+    assert!(frame.text.contains("仙台"));
+    assert_eq!(frame.map_view.unwrap().zoom_factor(), regional_zoom);
+    assert_eq!(renderer.raster.pixels, regional_pixels);
+    assert!(renderer.raster.labels.is_empty());
+    assert!(
+        renderer
+            .raster
+            .markers
+            .iter()
+            .flatten()
+            .all(|&marker| marker == map::EPICENTER)
+    );
+
+    let mut scroll = 0;
+    let details = super::detail(
+        &bulletin,
+        "TEST",
+        Layer::Stations,
+        StationGrouping::default(),
+        display,
+        &mut scroll,
+        &[],
+    );
+    assert!(details.text.contains("仙台"));
+}
+
+#[test]
 fn national_region_map_includes_intensity_labels() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let mut scene = Scene::single(&bulletin, true, "TEST");
     scene.layer = Layer::Regions;
     renderer.render(
@@ -919,7 +1182,7 @@ fn national_region_map_includes_intensity_labels() {
 
 #[test]
 fn header_groups_event_facts_and_wraps_timestamps_on_a_narrow_terminal() {
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let wide = event_header(&bulletin, "地震 1/100 · Wolfx", 79, false);
     assert_eq!(wide[0], "TuiQuake  地震 1/100 · Wolfx");
     assert!(wide[1].contains("最大震度 5弱"));
@@ -1088,7 +1351,7 @@ fn history_stays_in_place_and_colors_each_known_intensity() {
 
 #[test]
 fn readings_fill_the_space_above_bottom_aligned_history() {
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let reports = [Report {
         id: "event".into(),
         bulletin: bulletin.clone(),
@@ -1142,7 +1405,7 @@ fn readings_fill_the_space_above_bottom_aligned_history() {
 #[test]
 fn wide_map_and_earthquake_sidebar_use_the_available_width() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let reports: Vec<_> = (0..50)
         .map(|i| Report {
             id: i.to_string(),

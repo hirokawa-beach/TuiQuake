@@ -6,11 +6,14 @@ use std::{
 };
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const EARTHQUAKE_DETAIL: &str = "https://api.wolfx.jp/jma_earthquake_detail.json";
+pub mod examples;
 mod feeds;
 mod p2p;
+pub mod shared;
 mod socket;
 mod wolfx;
 mod wolfx_details;
@@ -22,7 +25,7 @@ pub(crate) fn wolfx_tsunami_fixture(payload: &Value) -> Tsunami {
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Location {
     pub lon: f64,
     pub lat: f64,
@@ -37,7 +40,7 @@ impl Location {
 
 pub const INTENSITIES: [&str; 9] = ["1", "2", "3", "4", "5弱", "5強", "6弱", "6強", "7"];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Level {
     Known(u8),
     Other(String),
@@ -115,7 +118,7 @@ impl Level {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Observation {
     pub name: String,
     pub level: Level,
@@ -127,9 +130,10 @@ pub struct Observation {
 
 pub type Stamp = DateTime<FixedOffset>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub struct ServerClock {
     pub utc: DateTime<Utc>,
+    #[serde(with = "shared::clock")]
     pub received: Instant,
 }
 
@@ -154,7 +158,7 @@ fn parse_time(value: &str) -> Option<Stamp> {
         .single()
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ForecastArea {
     pub name: String,
     pub minimum: Option<Level>,
@@ -170,7 +174,7 @@ impl ForecastArea {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum Provider {
     #[default]
     Wolfx,
@@ -186,7 +190,7 @@ impl Provider {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Bulletin {
     pub provider: Provider,
     pub label: String,
@@ -206,7 +210,7 @@ pub struct Bulletin {
     pub eew_final: bool,
     pub eew_event_id: Option<String>,
     pub eew_notice: Option<bool>,
-    pub tsunami_notice: Option<&'static str>,
+    pub tsunami_notice: Option<String>,
     pub warning_areas: Vec<String>,
     pub forecast_areas: Vec<ForecastArea>,
     pub stations: Vec<Observation>,
@@ -214,7 +218,7 @@ pub struct Bulletin {
     pub comment: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Report {
     pub id: String,
     pub bulletin: Bulletin,
@@ -273,13 +277,14 @@ impl Bulletin {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub enum LiveQuery {
     Eew,
     Quakes,
     Tsunami,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub enum LiveUpdate {
     Connection(Provider, Option<String>),
     Clock(Provider, ServerClock),
@@ -289,6 +294,8 @@ pub enum LiveUpdate {
     HistoryInvalid(String),
     Tsunami(Tsunami),
     TsunamiInvalid(String),
+    Snapshot(Vec<LiveUpdate>),
+    ManualQuakeRefresh,
 }
 
 pub fn merge_reports(list: &Arc<[Report]>, details: &Arc<[Report]>) -> Arc<[Report]> {
@@ -314,7 +321,7 @@ pub fn merge_reports(list: &Arc<[Report]>, details: &Arc<[Report]>) -> Arc<[Repo
     joined.into()
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 pub enum TsunamiStatus {
     Alert,
     Forecast,
@@ -325,7 +332,7 @@ pub enum TsunamiStatus {
     Reference { cancelled: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub enum TsunamiLevel {
     MajorWarning,
     Warning,
@@ -350,6 +357,7 @@ impl TsunamiLevel {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct TsunamiArea {
     pub code: String,
     pub name: String,
@@ -363,11 +371,12 @@ impl TsunamiArea {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Tsunami {
     pub provider: Provider,
     pub status: TsunamiStatus,
     event_ids: Vec<String>,
-    event_notice: Option<&'static str>,
+    event_notice: Option<String>,
     pub valid_until: Option<Stamp>,
     pub issued: Option<Stamp>,
     pub areas: Vec<TsunamiArea>,
@@ -378,8 +387,9 @@ impl Tsunami {
         self.status == TsunamiStatus::Alert
     }
 
-    pub fn notice_for(&self, id: &str) -> Option<&'static str> {
+    pub fn notice_for(&self, id: &str) -> Option<&str> {
         self.event_notice
+            .as_deref()
             .filter(|_| self.event_ids.iter().any(|event| event == id))
     }
 
@@ -498,14 +508,6 @@ impl Client {
     }
 }
 
-pub fn demo_bell(previous: Option<&Bulletin>, current: &Bulletin) -> bool {
-    current.eew
-        && !current.eew_cancelled
-        && previous.is_none_or(|report| {
-            !report.eew || report.eew_cancelled || current.warning && !report.warning
-        })
-}
-
 pub fn set_demo_intensity(report: &mut Bulletin, maximum: u8) {
     report.maximum = Some(Level::Known(maximum));
     for (index, area) in report.forecast_areas.iter_mut().enumerate() {
@@ -574,7 +576,19 @@ pub fn demo() -> Vec<Bulletin> {
             .collect();
         set_demo_intensity(report, maximum);
     }
-    let mut actual = bulletin("観測震度", "2000-01-01T14:34:00+09:00", 142.38, 38.34);
+    vec![first, second]
+}
+
+#[cfg(test)]
+pub(crate) fn demo_observations() -> Bulletin {
+    let mut actual = Bulletin {
+        name: "宮城県沖".into(),
+        label: "観測震度".into(),
+        origin: parse_time("2000-01-01T14:32:00+09:00"),
+        issued: parse_time("2000-01-01T14:34:00+09:00"),
+        epicenter: Location::new(142.38, 38.34),
+        ..Bulletin::default()
+    };
     actual.depth = Some(45);
     actual.magnitude = "6.1".into();
     actual.maximum = Some(Level::Known(4));
@@ -629,7 +643,7 @@ pub fn demo() -> Vec<Bulletin> {
         municipality: None,
     })
     .collect();
-    vec![first, second, actual]
+    actual
 }
 
 #[cfg(test)]
@@ -937,7 +951,7 @@ mod tests {
         .remove(0)
         .bulletin;
         assert_eq!(bulletin.eew_notice, Some(true));
-        assert_eq!(bulletin.tsunami_notice, Some("心配なし"));
+        assert_eq!(bulletin.tsunami_notice.as_deref(), Some("心配なし"));
 
         let tsunami =
             read_tsunami(&json!({"status":"active","report":{"eventIds":["20261116132858"]}}))

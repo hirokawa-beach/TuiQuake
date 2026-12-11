@@ -5,6 +5,7 @@ mod map;
 mod release;
 mod screen;
 mod settings;
+mod sound;
 mod tsunami;
 mod ui;
 
@@ -15,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use data::{Bulletin, Client, Result};
+use data::{Bulletin, Result, shared};
 use graphics::{Map, MapMode};
 use screen::{APP_NAME, Renderer, Scene};
 
@@ -26,7 +27,7 @@ const HELP: &str = "TuiQuake  日本の地震・緊急地震速報をターミ�
   tui       地図と地震一覧を操作する（既定）
   latest    最新地震の観測震度
   eew       配信元が記録した直近の緊急地震速報
-  replay    架空の EEW と観測震度のデモ
+  replay    架空の EEW のデモ
   watch     地震情報と緊急地震速報を受信し次第更新
 
   --history                   replay で直近の EEW を1報表示
@@ -35,7 +36,7 @@ const HELP: &str = "TuiQuake  日本の地震・緊急地震速報をターミ�
   --color <auto|always|never>   テキストの色
   --map <auto|sixel|kitty|braille|text>
                               地図の描画方式（TUI の auto は起動時に選択）
-                              braille / text は非推奨。観測点は一覧で表示
+                              text は非推奨。braille / text の観測点は一覧で表示
   -h, --help                   ヘルプを表示
   -V, --version                バージョンを表示
 ";
@@ -157,12 +158,15 @@ fn print_frame(frame: &screen::Frame) -> Result<()> {
     Ok(out.flush()?)
 }
 
-fn terminal_bell_enabled(interactive: bool) -> bool {
-    interactive
-        && settings::Settings::path()
-            .as_deref()
-            .and_then(|path| settings::Settings::load(path).ok())
-            .is_some_and(|settings| settings.eew_bell)
+fn sound_settings(
+    console: Option<&mut ui::Console>,
+    colors: bool,
+    sound: &mut sound::Player,
+) -> Result<Option<settings::Settings>> {
+    match console {
+        Some(console) => console.sound_settings(colors, sound),
+        None => Ok(Some(settings::Settings::default())),
+    }
 }
 
 fn replay(
@@ -173,13 +177,18 @@ fn replay(
     interactive: bool,
 ) -> Result<()> {
     let frames = data::demo();
-    let bell = terminal_bell_enabled(interactive);
+    let mut sound = sound::Player::default();
     let banner = "【デモ・架空】";
     let mut console = if interactive {
         Some(ui::Console::enter()?)
     } else {
         None
     };
+    let Some(settings) = sound_settings(console.as_mut(), colors, &mut sound)? else {
+        return Ok(());
+    };
+    let mode = settings.eew_sound.unwrap_or_default();
+    let mut cues = sound::DemoCues::default();
     for (index, bulletin) in frames.iter().enumerate() {
         if index > 0 {
             if console.is_some() {
@@ -191,11 +200,8 @@ fn replay(
             }
         }
         let previous = index.checked_sub(1).map(|previous| &frames[previous]);
-        if bell
-            && data::demo_bell(previous, bulletin)
-            && let Some(console) = &console
-        {
-            console.ring()?;
+        if let Some(cue) = cues.next(previous, bulletin, settings.eew_forecast_minimum) {
+            sound.play(mode, cue);
         }
         let label = format!(
             "{banner}  {}/{}   {}",
@@ -223,7 +229,7 @@ fn replay(
 
 fn watch(
     options: &Options,
-    client: &Client,
+    client: shared::Client,
     renderer: &mut Renderer,
     colors: bool,
     map: Map,
@@ -234,8 +240,13 @@ fn watch(
     } else {
         None
     };
-    let bell = terminal_bell_enabled(interactive);
-    let mut app = ui::App::start(client.clone(), options.delay, options.national);
+    let mut sound = sound::Player::default();
+    let Some(settings) = sound_settings(console.as_mut(), colors, &mut sound)? else {
+        return Ok(());
+    };
+    let mode = settings.eew_sound.unwrap_or_default();
+    let mut app = ui::App::start(client, options.delay, options.national);
+    app.set_forecast_minimum(settings.eew_forecast_minimum);
     let waiting = Bulletin {
         label: "取得待ち".into(),
         ..Bulletin::default()
@@ -246,11 +257,8 @@ fn watch(
     loop {
         let now = Instant::now();
         let updated = app.update(now);
-        if app.take_eew_bell()
-            && bell
-            && let Some(console) = &console
-        {
-            console.ring()?;
+        if let Some(cue) = app.take_eew_sound() {
+            sound.play(mode, cue);
         }
         let mut display = ui::display(colors, map);
         let resized = resize.update(&mut display, now);
@@ -283,6 +291,9 @@ fn watch(
 }
 
 fn run() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(shared::HELPER_ARG)) {
+        return shared::serve();
+    }
     let Some(options) = Options::parse()? else {
         return Ok(());
     };
@@ -293,7 +304,6 @@ fn run() -> Result<()> {
         Colors::Never => false,
         Colors::Auto => ansi && std::env::var_os("NO_COLOR").is_none(),
     };
-    let client = Client::new();
     let mut renderer = Renderer::new()?;
     let resolve = || {
         options
@@ -309,7 +319,7 @@ fn run() -> Result<()> {
     match command {
         Command::Tui => {
             ui::run(
-                client,
+                shared::Client::new(),
                 &mut renderer,
                 colors,
                 options.map,
@@ -318,7 +328,7 @@ fn run() -> Result<()> {
             )?;
         }
         Command::Latest => {
-            let reports = client.reports()?;
+            let reports = shared::Client::reports()?;
             let report = reports.first().ok_or("表示できる地震情報がありません")?;
             let label = format!("地震情報 · {}", report.bulletin.provider.label());
             print_frame(renderer.render(
@@ -327,7 +337,7 @@ fn run() -> Result<()> {
             ))?;
         }
         Command::Eew => {
-            let bulletin = client.eew()?.ok_or("表示できる EEW がありません")?;
+            let bulletin = shared::Client::eew()?.ok_or("表示できる EEW がありません")?;
             let label = format!("{} · {}", bulletin.label, bulletin.provider.label());
             print_frame(renderer.render(
                 Scene::single(&bulletin, options.national, &label),
@@ -337,7 +347,7 @@ fn run() -> Result<()> {
         Command::Replay => replay(&options, &mut renderer, colors, resolve(), interactive)?,
         Command::Watch => watch(
             &options,
-            &client,
+            shared::Client::new(),
             &mut renderer,
             colors,
             resolve(),

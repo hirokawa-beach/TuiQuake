@@ -576,7 +576,19 @@ pub fn demo() -> Vec<Bulletin> {
             .collect();
         set_demo_intensity(report, maximum);
     }
-    let mut actual = bulletin("観測震度", "2000-01-01T14:34:00+09:00", 142.38, 38.34);
+    vec![first, second]
+}
+
+#[cfg(test)]
+pub(crate) fn demo_observations() -> Bulletin {
+    let mut actual = Bulletin {
+        name: "宮城県沖".into(),
+        label: "観測震度".into(),
+        origin: parse_time("2000-01-01T14:32:00+09:00"),
+        issued: parse_time("2000-01-01T14:34:00+09:00"),
+        epicenter: Location::new(142.38, 38.34),
+        ..Bulletin::default()
+    };
     actual.depth = Some(45);
     actual.magnitude = "6.1".into();
     actual.maximum = Some(Level::Known(4));
@@ -631,7 +643,7 @@ pub fn demo() -> Vec<Bulletin> {
         municipality: None,
     })
     .collect();
-    vec![first, second, actual]
+    actual
 }
 
 #[cfg(test)]

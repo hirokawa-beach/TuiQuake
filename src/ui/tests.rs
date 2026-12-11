@@ -135,8 +135,20 @@ fn demo_uses_forecast_and_warning_sounds() {
     assert_eq!(app.take_eew_sound(), Some(Cue::Warning));
     assert!(app.update(now + delay));
     assert!(app.take_eew_sound().is_none());
-    assert!(app.update(now + delay * 2));
+    let final_report = app.current().unwrap().0.into_owned();
+    assert!(final_report.eew_final);
+    let start = app.demo.wave_seconds(&final_report).unwrap();
+    assert!(app.update(now + delay + Duration::from_millis(500)));
+    assert_eq!(app.demo.wave_seconds(&final_report), Some(start + 0.5));
+    let later = now + delay * 3;
+    assert!(app.update(later));
+    assert_eq!(app.demo.wave_seconds(&final_report), Some(start + 4.0));
+    assert!(app.current().unwrap().0.eew_final);
     assert!(app.take_eew_sound().is_none());
+    assert!(app.select(KeyCode::Char(' '), 80, later));
+    assert!(app.demo.next.is_none());
+    app.update(later + delay);
+    assert_eq!(app.demo.wave_seconds(&final_report), Some(start + 4.0));
 
     app.select(KeyCode::Char('r'), 80, now);
     app.select(KeyCode::Char('f'), 80, now);

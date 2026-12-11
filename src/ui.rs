@@ -1155,12 +1155,14 @@ impl App {
         }
         if self.tab == Tab::Demo && self.demo.next.is_some_and(|at| now >= at) {
             let i = &mut self.selection[Tab::Demo.index()];
-            let next = (*i + 1).min(self.demo.frames.len() - 1);
-            self.demo
-                .announce(Some(*i), next, self.eew.forecast_minimum);
-            *i = next;
-            self.demo.next = (*i + 1 < self.demo.frames.len()).then(|| now + self.demo.delay);
-            changed = true;
+            let next = *i + 1;
+            if next < self.demo.frames.len() {
+                self.demo
+                    .announce(Some(*i), next, self.eew.forecast_minimum);
+                *i = next;
+                self.demo.next = Some(now + self.demo.delay);
+                changed = true;
+            }
         }
         if self.tab == Tab::Demo && self.page == Page::Map {
             changed |= self.demo.tick_wave(now, self.selection[Tab::Demo.index()]);

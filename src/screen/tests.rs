@@ -116,7 +116,7 @@ use crate::graphics::{self, Image};
 
 #[test]
 fn reading_names_start_in_the_same_column_at_every_intensity() {
-    let mut bulletin = crate::data::demo().pop().unwrap();
+    let mut bulletin = crate::data::demo_observations();
     bulletin.regions[0].level = Level::Known(4);
     bulletin.regions[1].level = Level::Known(3);
     bulletin.regions[2].level = Level::Other("5弱以上・未入電".into());
@@ -133,7 +133,7 @@ fn reading_names_start_in_the_same_column_at_every_intensity() {
 
 #[test]
 fn station_lists_group_by_prefecture_and_keep_the_heading_when_scrolling() {
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let rows = readings(&bulletin, Layer::Stations, StationGrouping::Prefecture, 70);
     let headings: Vec<_> = rows
         .iter()
@@ -166,7 +166,7 @@ fn station_lists_group_by_prefecture_and_keep_the_heading_when_scrolling() {
 
 #[test]
 fn station_lists_pack_municipalities_by_intensity_and_color_only_the_badge() {
-    let mut bulletin = crate::data::demo().pop().unwrap();
+    let mut bulletin = crate::data::demo_observations();
     bulletin.stations = [
         (3, "芦北町", "芦北町芦北"),
         (2, "津奈木町", "津奈木町小津奈木＊"),
@@ -716,7 +716,7 @@ fn eew_forecast_map_uses_published_intensity_colors_and_keeps_warning_list() {
 
 #[test]
 fn earthquake_overview_displays_the_badge_facts_and_event_notices() {
-    let mut bulletin = crate::data::demo().pop().unwrap();
+    let mut bulletin = crate::data::demo_observations();
     bulletin.maximum = Some(Level::Known(0));
     let lines = earthquake_summary(
         &bulletin,
@@ -1049,7 +1049,7 @@ fn braille_epicenter_uses_the_same_one_cell_symbol_on_land_and_sea() {
 #[test]
 fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     for map in [
         Map::Braille,
         Map::Text,
@@ -1107,7 +1107,7 @@ fn station_dots_require_an_image_but_intensity_readings_stay_visible() {
 #[test]
 fn braille_keeps_regional_map_while_station_names_stay_in_text() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let display = Display {
         columns: 100,
         rows: 30,
@@ -1158,7 +1158,7 @@ fn braille_keeps_regional_map_while_station_names_stay_in_text() {
 #[test]
 fn national_region_map_includes_intensity_labels() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let mut scene = Scene::single(&bulletin, true, "TEST");
     scene.layer = Layer::Regions;
     renderer.render(
@@ -1182,7 +1182,7 @@ fn national_region_map_includes_intensity_labels() {
 
 #[test]
 fn header_groups_event_facts_and_wraps_timestamps_on_a_narrow_terminal() {
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let wide = event_header(&bulletin, "地震 1/100 · Wolfx", 79, false);
     assert_eq!(wide[0], "TuiQuake  地震 1/100 · Wolfx");
     assert!(wide[1].contains("最大震度 5弱"));
@@ -1351,7 +1351,7 @@ fn history_stays_in_place_and_colors_each_known_intensity() {
 
 #[test]
 fn readings_fill_the_space_above_bottom_aligned_history() {
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let reports = [Report {
         id: "event".into(),
         bulletin: bulletin.clone(),
@@ -1405,7 +1405,7 @@ fn readings_fill_the_space_above_bottom_aligned_history() {
 #[test]
 fn wide_map_and_earthquake_sidebar_use_the_available_width() {
     let mut renderer = Renderer::new().unwrap();
-    let bulletin = crate::data::demo().pop().unwrap();
+    let bulletin = crate::data::demo_observations();
     let reports: Vec<_> = (0..50)
         .map(|i| Report {
             id: i.to_string(),

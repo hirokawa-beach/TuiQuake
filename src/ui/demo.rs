@@ -10,6 +10,7 @@ pub(super) struct DemoState {
     pub(super) frames: Vec<Bulletin>,
     pub(super) hidden_areas: Vec<Vec<String>>,
     pub(super) delay: Duration,
+    // During playback this marks the end of the normal interval, also on the final report.
     pub(super) next: Option<Instant>,
     pub(super) sound: Option<Cue>,
     cues: DemoCues,
@@ -37,9 +38,7 @@ impl DemoState {
         if !self.frames[index].eew {
             return false;
         }
-        let elapsed = self
-            .delay
-            .saturating_sub(next.saturating_duration_since(now));
+        let elapsed = now.saturating_duration_since(next - self.delay);
         let gap = self.frames[index]
             .issued
             .zip(
@@ -47,9 +46,8 @@ impl DemoState {
                     .get(index + 1)
                     .and_then(|bulletin| bulletin.issued),
             )
-            .and_then(|(issued, following)| (following - issued).to_std().ok())
-            .unwrap_or_default();
-        let elapsed = elapsed.min(gap);
+            .and_then(|(issued, following)| (following - issued).to_std().ok());
+        let elapsed = gap.map_or(elapsed, |gap| elapsed.min(gap));
         let tick = Duration::from_millis(250);
         let snapped = elapsed - Duration::from_nanos((elapsed.as_nanos() % tick.as_nanos()) as u64);
         if self.wave_elapsed == snapped {

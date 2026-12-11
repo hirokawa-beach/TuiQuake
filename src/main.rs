@@ -27,7 +27,7 @@ const HELP: &str = "TuiQuake  日本の地震・緊急地震速報をターミ�
   tui       地図と地震一覧を操作する（既定）
   latest    最新地震の観測震度
   eew       配信元が記録した直近の緊急地震速報
-  replay    架空の EEW と観測震度のデモ
+  replay    架空の EEW のデモ
   watch     地震情報と緊急地震速報を受信し次第更新
 
   --history                   replay で直近の EEW を1報表示

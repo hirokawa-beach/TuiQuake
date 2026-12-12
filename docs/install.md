@@ -2,7 +2,7 @@
 
 [READMEに戻る](../README.md#導入方法)
 
-OS別の基本手順はREADMEにあります。 [Windows（MSI）](../README.md#windowsmsi) · [Linux（.deb）](../README.md#linux) · [macOS（Homebrew）](../README.md#macoshomebrew)
+OS別の基本手順はREADMEにあります。 [Windows（MSI）](../README.md#windowsmsi) · [Linux（.deb）](../README.md#linux) · [macOS（.pkg）](../README.md#macospkg)
 
 ## Linuxの補足
 

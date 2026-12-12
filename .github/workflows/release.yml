@@ -2,8 +2,16 @@ name: Release binaries
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing tag to build and create a draft release for (leave blank for artifacts only)'
+        type: string
+        required: false
   push:
     tags: ['v*.*.*']
+
+env:
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
 
 permissions:
   contents: read
@@ -37,6 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
@@ -60,8 +69,8 @@ jobs:
             exit 1
           fi
           version=${BASH_REMATCH[1]}
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            printf 'Tag %s does not match TuiQuake %s\n' "$GITHUB_REF_NAME" "$version" >&2
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then
+            printf 'Tag %s does not match TuiQuake %s\n' "$RELEASE_TAG" "$version" >&2
             exit 1
           fi
 
@@ -159,20 +168,6 @@ jobs:
           pkgutil --expand-full "$package" "$work/expanded"
           diff -r "$payload" "$work/expanded/Payload"
           test "$("$work/expanded/Payload/usr/local/bin/tuiquake" --version)" = "TuiQuake $VERSION"
-      - name: Test Homebrew installation
-        if: runner.os == 'macOS' && github.ref_type == 'tag'
-        shell: bash
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: |
-          set -euo pipefail
-          brew tap hirokawa-beach/tuiquake "$GITHUB_WORKSPACE"
-          if brew command trust >/dev/null 2>&1; then
-            brew trust --formula hirokawa-beach/tuiquake/tuiquake
-          fi
-          brew install hirokawa-beach/tuiquake/tuiquake
-          brew test hirokawa-beach/tuiquake/tuiquake
-          test "$(tuiquake --version)" = "$(target/release/tuiquake --version)"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
@@ -180,7 +175,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -188,6 +184,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -209,6 +206,6 @@ jobs:
           cd release-assets
           assets=(tuiquake[-_]*)
           sha256sum "${assets[@]}" > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             --draft --verify-tag --generate-notes \
             "${assets[@]}" SHA256SUMS.txt LICENSE.txt THIRD_PARTY_NOTICES.txt RUST-STDLIB-NOTICES.html

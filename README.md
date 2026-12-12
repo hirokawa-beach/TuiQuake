@@ -82,18 +82,14 @@ sudo apt install "./tuiquake_{version}_$(dpkg --print-architecture).deb"
 tuiquake
 ```
 
-### macOS（Homebrew）
+### macOS（.pkg）
 
-Intel・Apple Siliconともに同じ手順です。Homebrew 5以前では `brew trust` の行を省いてください。初回はソースからビルドします。
+Intel Macは `tuiquake-{version}-macos-x86_64.pkg`、Apple Silicon Macは `tuiquake-{version}-macos-aarch64.pkg` を開いてインストールします。インストール後はターミナルで `tuiquake` と入力してください。
 
-```bash
-brew tap hirokawa-beach/tuiquake https://github.com/hirokawa-beach/TuiQuake.git
-brew trust --formula hirokawa-beach/tuiquake/tuiquake
-brew install hirokawa-beach/tuiquake/tuiquake
-tuiquake
-```
+> [!NOTE]
+> macOS向けの `.pkg` は未署名・未公証です。
 
-[macOSの .pkg](docs/install.md#macos用の-pkg-を使う) · [実行ファイルを直接使う](docs/install.md#インストールせずに実行ファイルを使う) · [SHA256で検証する](docs/install.md#ダウンロードしたファイルを検証する) · [更新を確認する](docs/install.md#更新を確認する)
+[実行ファイルを直接使う](docs/install.md#インストールせずに実行ファイルを使う) · [SHA256で検証する](docs/install.md#ダウンロードしたファイルを検証する) · [更新を確認する](docs/install.md#更新を確認する)
 
 ## 必要な環境
 

@@ -102,7 +102,10 @@ impl SixelFrame {
         if self.size != frame.sixel_size
             || self.row != frame.map_row
             || self.col != frame.map_col
-            || self.graphic != frame.graphic
+            || (self.graphic != frame.graphic
+                && !frame.sixel_patch.as_ref().is_some_and(|patch| {
+                    patch.base == self.graphic && patch.graphic.len() < frame.graphic.len()
+                }))
         {
             return false;
         }
@@ -200,6 +203,19 @@ impl Console {
             && let Some(last) = &mut self.sixel
         {
             if last.text_update(frame, &mut self.output) {
+                if last.graphic != frame.graphic
+                    && let Some(patch) = &frame.sixel_patch
+                {
+                    write!(
+                        self.output,
+                        "\x1b[{};{}H\x1b[?80l{}",
+                        frame.map_row + patch.row,
+                        frame.map_col + patch.col,
+                        patch.graphic
+                    )
+                    .unwrap();
+                    last.graphic.clone_from(&frame.graphic);
+                }
                 last.text.clone_from(&frame.text);
                 self.output.push_str("\x1b[?2026l");
                 return;
@@ -1398,6 +1414,9 @@ impl App {
         active_map: Map,
         capabilities: &Capabilities,
     ) -> Result<()> {
+        if self.tab != Tab::Demo && self.live_wavefront.is_none() {
+            renderer.clear_wave_cache();
+        }
         if self.page == Page::List && display.width() >= MIN_SPLIT_WIDTH {
             self.page = Page::Map;
         }

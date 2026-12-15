@@ -18,6 +18,7 @@ pub struct Renderer {
     atlas: Atlas,
     pub(super) raster: Raster,
     pub(super) image_raster: Raster,
+    previous_wave: Vec<map::Color>,
     rgb: Vec<u8>,
     frame: Frame,
 }
@@ -28,9 +29,15 @@ impl Renderer {
             atlas: Atlas::load()?,
             raster: Raster::default(),
             image_raster: Raster::default(),
+            previous_wave: Vec::new(),
             rgb: Vec::new(),
             frame: Frame::default(),
         })
+    }
+
+    pub fn clear_wave_cache(&mut self) {
+        self.previous_wave = Vec::new();
+        self.frame.sixel_patch = None;
     }
 
     fn render_map(
@@ -39,16 +46,37 @@ impl Renderer {
         (map_cols, rows): (usize, usize),
         draw: impl Fn(&Atlas, &mut Raster, Map) -> View,
     ) -> bool {
+        let spare_patch = self.frame.sixel_patch.take();
         self.frame.map_view = None;
         self.frame.sixel_size =
             matches!(map, Map::Image(Image::Sixel(_))).then_some((map_cols, rows));
+        if self.frame.sixel_size.is_none() {
+            self.previous_wave = Vec::new();
+        }
         if let Some(image) = map.image() {
             let (dx, dy) = image.cell();
             self.image_raster.resize(map_cols * dx, rows * dy);
             let clamped = draw(&self.atlas, &mut self.image_raster, map);
             self.frame.map_view = Some(clamped);
             match image {
-                Image::Sixel(_) => self.image_raster.sixel(&mut self.frame.graphic),
+                Image::Sixel(cell) => {
+                    let raster = &mut self.image_raster;
+                    if clamped.wavefront.is_some() {
+                        if let Some((x, y)) = raster.changed_cells(&self.previous_wave, cell) {
+                            let mut patch = spare_patch.unwrap_or_default();
+                            patch.row = y.start / dy;
+                            patch.col = x.start / dx;
+                            raster.sixel_region(&mut patch.graphic, x, y);
+                            // Keep a full image for inline output and skipped frames.
+                            std::mem::swap(&mut patch.base, &mut self.frame.graphic);
+                            self.frame.sixel_patch = Some(patch);
+                        }
+                        self.previous_wave.clone_from(&raster.pixels);
+                    } else {
+                        self.previous_wave = Vec::new();
+                    }
+                    raster.sixel(&mut self.frame.graphic);
+                }
                 Image::Kitty => {
                     graphics::kitty(&self.image_raster, &mut self.rgb, &mut self.frame.graphic)
                 }

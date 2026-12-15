@@ -640,3 +640,54 @@ fn sixel_repaints_after_layout_change_or_leaving_map() {
     console.compose(&frame, None);
     assert!(console.output.contains(&frame.graphic));
 }
+
+#[test]
+fn sixel_wave_patch_requires_the_displayed_base() {
+    let mut renderer = Renderer::new().unwrap();
+    let b = data::demo().remove(0);
+    let display = Display {
+        columns: 120,
+        rows: 36,
+        colors: true,
+        map: Map::Image(Image::Sixel((10, 20))),
+    };
+    let menu = [String::from("DEMO")];
+    let scene = |seconds| {
+        let mut scene = Scene::single(&b, false, "demo");
+        scene.menu = &menu;
+        scene.demo = true;
+        scene.view.wavefront = map::Wavefront::live(45, seconds);
+        scene
+    };
+    let mut console = std::mem::ManuallyDrop::new(Console {
+        output: String::new(),
+        quit_confirmation: Default::default(),
+        sixel: None,
+        kitty_visible: false,
+        #[cfg(windows)]
+        previous_title: None,
+    });
+    let first = renderer.render(scene(10.0), display);
+    assert!(first.sixel_patch.is_none());
+    console.compose(first, None);
+    let next = renderer.render(scene(10.5), display);
+    let patch = next.sixel_patch.as_ref().unwrap();
+    console.compose(next, None);
+    assert!(!console.output.contains("\x1b[2J"));
+    assert!(console.output.contains(&format!(
+        "\x1b[{};{}H\x1b[?80l{}",
+        next.map_row + patch.row,
+        next.map_col + patch.col,
+        patch.graphic
+    )));
+    // A frame was generated but never displayed. Its successor cannot
+    // safely be applied to the older image still on the terminal.
+    renderer.render(scene(11.0), display);
+    let skipped = renderer.render(scene(11.5), display);
+    assert!(skipped.sixel_patch.is_some());
+    console.compose(skipped, None);
+    assert!(console.output.contains("\x1b[2J"));
+    assert!(console.output.contains(&skipped.graphic));
+    renderer.clear_wave_cache();
+    assert!(renderer.render(scene(12.0), display).sixel_patch.is_none());
+}

@@ -65,6 +65,7 @@ pub struct Frame {
     pub graphic: String,
     pub map_row: usize,
     pub map_col: usize,
+    pub sixel_size: Option<(usize, usize)>,
     pub map_view: Option<View>,
     pub reading_limit: usize,
 }

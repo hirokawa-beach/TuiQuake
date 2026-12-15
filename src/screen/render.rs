@@ -40,6 +40,8 @@ impl Renderer {
         draw: impl Fn(&Atlas, &mut Raster, Map) -> View,
     ) -> bool {
         self.frame.map_view = None;
+        self.frame.sixel_size =
+            matches!(map, Map::Image(Image::Sixel(_))).then_some((map_cols, rows));
         if let Some(image) = map.image() {
             let (dx, dy) = image.cell();
             self.image_raster.resize(map_cols * dx, rows * dy);

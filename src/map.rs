@@ -257,7 +257,7 @@ struct Edge {
 struct Shape {
     bounds: Bounds,
     first: (f64, f64),
-    edges: Vec<Edge>,
+    edges: Box<[Edge]>,
     area: f64,
 }
 
@@ -292,6 +292,12 @@ impl Shape {
 }
 
 type Polygons = Vec<Vec<Vec<[f64; 2]>>>;
+
+fn unpack<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let json = miniz_oxide::inflate::decompress_to_vec_zlib(bytes)
+        .map_err(|_| "invalid embedded map data")?;
+    Ok(serde_json::from_slice(&json)?)
+}
 
 fn shapes(polygons: Polygons) -> Vec<Shape> {
     polygons
@@ -364,7 +370,7 @@ struct Extent {
 impl Atlas {
     pub fn load() -> Result<Self> {
         let regions: BTreeMap<String, (String, Polygons)> =
-            serde_json::from_str(include_str!("../data/regions.json"))?;
+            unpack(include_bytes!(concat!(env!("OUT_DIR"), "/regions.json.z")))?;
         let mut names = HashMap::new();
         let mut codes = HashMap::new();
         let regions: Vec<_> = regions
@@ -385,10 +391,14 @@ impl Atlas {
                     .and_then(Shape::label_position)
             })
             .collect();
-        let surroundings = shapes(serde_json::from_str(include_str!(
-            "../data/surroundings.json"
-        ))?);
-        let lakes = shapes(serde_json::from_str(include_str!("../data/lakes.json"))?);
+        let surroundings = shapes(unpack(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/surroundings.json.z"
+        )))?);
+        let lakes = shapes(unpack(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/lakes.json.z"
+        )))?);
         let (x1, y1) = project(Location {
             lon: 119.7,
             lat: 21.5,

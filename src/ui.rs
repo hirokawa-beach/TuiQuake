@@ -75,10 +75,75 @@ pub fn display(colors: bool, map: Map) -> Display {
     }
 }
 
+// Keep the exact bytes last sent to this terminal. Never erase a Sixel
+// placeholder when updating a sidebar on the same row.
+#[derive(Default)]
+struct SixelFrame {
+    row: usize,
+    col: usize,
+    size: Option<(usize, usize)>,
+    graphic: String,
+    text: String,
+}
+
+impl SixelFrame {
+    fn remember(&mut self, frame: &Frame) {
+        self.row = frame.map_row;
+        self.col = frame.map_col;
+        self.size = frame.sixel_size;
+        self.graphic.clone_from(&frame.graphic);
+        self.text.clone_from(&frame.text);
+    }
+
+    fn text_update(&self, frame: &Frame, out: &mut String) -> bool {
+        let Some((width, height)) = self.size else {
+            return false;
+        };
+        if self.size != frame.sixel_size
+            || self.row != frame.map_row
+            || self.col != frame.map_col
+            || self.graphic != frame.graphic
+        {
+            return false;
+        }
+        let mut old = self.text.split('\n');
+        for (index, line) in frame.text.split('\n').enumerate() {
+            let Some(previous) = old.next() else {
+                return false;
+            };
+            if line == previous {
+                continue;
+            }
+            let row = index + 1;
+            let (col, suffix) = if (self.row..self.row + height).contains(&row) {
+                // Both renderers emit an optional left border, then one
+                // ASCII space per map column. The border may contain SGR.
+                let Some(start) = line.find(' ') else {
+                    return false;
+                };
+                let end = start + width;
+                let Some(prefix) = line.get(..end) else {
+                    return false;
+                };
+                if !prefix.as_bytes()[start..].iter().all(|&b| b == b' ')
+                    || !previous.starts_with(prefix)
+                {
+                    return false;
+                }
+                (self.col + width, &line[end..])
+            } else {
+                (1, line)
+            };
+            write!(out, "\x1b[{row};{col}H{suffix}\x1b[K").unwrap();
+        }
+        old.next().is_none()
+    }
+}
+
 pub struct Console {
     output: String,
     quit_confirmation: QuitConfirmation,
-    sixel_visible: bool,
+    sixel: Option<SixelFrame>,
     kitty_visible: bool,
     #[cfg(windows)]
     previous_title: Option<Vec<u16>>,
@@ -96,7 +161,7 @@ impl Console {
         let console = Self {
             output: String::with_capacity(32768),
             quit_confirmation: QuitConfirmation::default(),
-            sixel_visible: false,
+            sixel: None,
             kitty_visible: false,
             #[cfg(windows)]
             previous_title: set_console_title(),
@@ -121,18 +186,45 @@ impl Console {
     }
 
     fn paint_layers(&mut self, frame: &Frame, overlay: Option<&Overlay>) -> io::Result<()> {
+        self.compose(frame, overlay);
+        let mut output = io::stdout().lock();
+        output.write_all(self.output.as_bytes())?;
+        output.flush()
+    }
+
+    fn compose(&mut self, frame: &Frame, overlay: Option<&Overlay>) {
         self.output.clear();
         self.output.push_str("\x1b[?2026h");
+        let start = self.output.len();
+        if overlay.is_none()
+            && let Some(last) = &mut self.sixel
+        {
+            if last.text_update(frame, &mut self.output) {
+                last.text.clone_from(&frame.text);
+                self.output.push_str("\x1b[?2026l");
+                return;
+            }
+            // A layout change can be detected partway through the diff.
+            self.output.truncate(start);
+        }
         let id = std::process::id();
         if self.kitty_visible {
             write!(self.output, "{KITTY_COMMAND}a=d,d=I,i={id},q=2\x1b\\").unwrap();
             self.kitty_visible = false;
         }
         let sixel = !frame.graphic.is_empty() && !frame.graphic.starts_with(KITTY_COMMAND);
-        if self.sixel_visible || sixel {
+        if self.sixel.is_some() || sixel {
             self.output.push_str("\x1b[2J");
         }
-        self.sixel_visible = sixel;
+        if sixel {
+            let last = self.sixel.get_or_insert_with(SixelFrame::default);
+            last.remember(frame);
+            if overlay.is_some() {
+                last.size = None;
+            }
+        } else {
+            self.sixel = None;
+        }
         self.output.push_str("\x1b[H");
         if let Some(overlay) = overlay {
             if overlay.colors {
@@ -168,9 +260,6 @@ impl Console {
             }
         }
         self.output.push_str("\x1b[?2026l");
-        let mut output = io::stdout().lock();
-        output.write_all(self.output.as_bytes())?;
-        output.flush()
     }
 }
 

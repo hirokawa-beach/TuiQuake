@@ -535,3 +535,108 @@ fn quit_confirmation_uses_y_and_n_and_blocks_other_keys() {
     assert_eq!(dialog.handle(key(KeyCode::Char('q'))), QuitAction::Redraw);
     assert_eq!(dialog.handle(key(KeyCode::Char('y'))), QuitAction::Exit);
 }
+
+#[test]
+fn sixel_updates_only_changed_text_outside_the_image() {
+    let mut frame = Frame {
+        text: "before\n│    │ old\n│    │\nfooter".into(),
+        graphic: "\x1bP7;1q~\x1b\\".into(),
+        map_row: 2,
+        map_col: 2,
+        sixel_size: Some((4, 2)),
+        ..Frame::default()
+    };
+    let mut last = SixelFrame::default();
+    last.remember(&frame);
+    frame.text = "after\n│    │ new\n│    │\nfooter".into();
+    let mut out = String::new();
+    assert!(last.text_update(&frame, &mut out));
+    assert_eq!(out, "\x1b[1;1Hafter\x1b[K\x1b[2;6H│ new\x1b[K");
+    last.remember(&frame);
+    out.clear();
+    assert!(last.text_update(&frame, &mut out));
+    assert!(out.is_empty());
+    frame.map_row += 1;
+    assert!(!last.text_update(&frame, &mut out));
+    frame.map_row -= 1;
+    frame.graphic.push('!');
+    assert!(!last.text_update(&frame, &mut out));
+    frame.graphic.pop();
+    frame.text.push('\n');
+    assert!(!last.text_update(&frame, &mut out));
+}
+
+#[test]
+fn sixel_sidebar_update_preserves_colored_map_border() {
+    let mut renderer = Renderer::new().unwrap();
+    let b = data::demo().remove(0);
+    let display = Display {
+        columns: 120,
+        rows: 36,
+        colors: true,
+        map: Map::Image(Image::Sixel((10, 20))),
+    };
+    let menu = [String::from("DEMO")];
+    let mut scene = Scene::single(&b, false, "DEMO");
+    scene.menu = &menu;
+    let frame = renderer.render(scene, display);
+    assert_eq!(frame.map_col, 2);
+    let mut last = SixelFrame::default();
+    last.remember(frame);
+    let mut changed = Frame {
+        text: frame.text.clone(),
+        graphic: frame.graphic.clone(),
+        map_row: frame.map_row,
+        map_col: frame.map_col,
+        sixel_size: frame.sixel_size,
+        ..Frame::default()
+    };
+    let mut rows: Vec<_> = frame.text.split('\n').map(str::to_owned).collect();
+    rows[frame.map_row - 1].push('!');
+    changed.text = rows.join("\n");
+    let mut out = String::new();
+    assert!(last.text_update(&changed, &mut out));
+    assert!(out.starts_with(&format!(
+        "\x1b[{};{}H",
+        frame.map_row,
+        frame.map_col + frame.sixel_size.unwrap().0
+    )));
+    assert!(out.ends_with("!\x1b[K"));
+}
+
+#[test]
+fn sixel_repaints_after_layout_change_or_leaving_map() {
+    // Avoid opening or resetting the developer's terminal in a unit test.
+    let mut console = std::mem::ManuallyDrop::new(Console {
+        output: String::new(),
+        quit_confirmation: Default::default(),
+        sixel: None,
+        kitty_visible: false,
+        #[cfg(windows)]
+        previous_title: None,
+    });
+    let mut frame = Frame {
+        text: "initial\n    \n".into(),
+        graphic: "\x1bP7;1q~\x1b\\".into(),
+        map_row: 2,
+        map_col: 1,
+        sixel_size: Some((4, 1)),
+        ..Frame::default()
+    };
+    console.compose(&frame, None);
+    assert!(console.output.contains(&frame.graphic));
+    frame.text = "updated\n    \n".into();
+    console.compose(&frame, None);
+    assert_eq!(
+        console.output,
+        "\x1b[?2026h\x1b[1;1Hupdated\x1b[K\x1b[?2026l"
+    );
+    frame.text = "changed\n    ".into();
+    console.compose(&frame, None);
+    assert!(console.output.contains(&frame.graphic));
+    assert_eq!(console.output.matches("changed").count(), 1);
+    console.compose(&Frame::default(), None);
+    assert!(console.output.contains("\x1b[2J"));
+    console.compose(&frame, None);
+    assert!(console.output.contains(&frame.graphic));
+}

@@ -739,6 +739,35 @@ mod tests {
     }
 
     #[test]
+    fn later_hypocenter_update_keeps_the_observed_intensities() {
+        let bulletin = event_from_json(&json!({
+            "eventId": "20261218215508",
+            "status": "reported",
+            "hypocenters": [
+                {"name":"北海道東方沖","latitude":43.7,"longitude":147.0,"depth":40.0},
+                {"name":"北海道東方沖","latitude":43.7,"longitude":147.0,"depth":52.0}
+            ],
+            "reports": [
+                {"product":"VXSE53","status":"issued","time":"2026-12-18T13:10:00Z",
+                 "originTime":"2026-12-18T12:54:00Z","hypocenter":0,"magnitude":7.2,
+                 "observation":{"maxIntensity":"5+","areas":[{"name":"根室地方中部","int":"5+"}]}},
+                {"product":"VXSE61","status":"issued","time":"2026-12-18T15:15:00Z",
+                 "originTime":"2026-12-18T12:54:00Z","hypocenter":1,"magnitude":7.4}
+            ]
+        }))
+        .unwrap()
+        .bulletin;
+        assert_eq!(bulletin.depth, Some(52));
+        assert_eq!(bulletin.magnitude, "7.4");
+        assert_eq!(bulletin.maximum.unwrap().label(), "5強");
+        assert_eq!(bulletin.regions.len(), 1);
+        assert_eq!(
+            bulletin.issued.unwrap().format("%H:%M").to_string(),
+            "22:10"
+        );
+    }
+
+    #[test]
     fn station_prefectures_follow_the_observation_indexes() {
         let report = event_from_json(&json!({
             "eventId": "test",

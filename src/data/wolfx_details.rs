@@ -252,11 +252,9 @@ pub(super) fn event_report(event: &WolfxDetailEvent) -> Result<Option<Report>> {
     }) else {
         return Ok(None);
     };
-    let hypocenter_source = if source["hypocenter"].is_u64() {
-        source
-    } else {
-        hypocenter_report.unwrap_or(source)
-    };
+    // A later report (e.g. VXSE61) can revise the hypocenter and magnitude
+    // without carrying observations, so always use the newest one.
+    let hypocenter_source = hypocenter_report.unwrap_or(source);
     let hypocenter = hypocenter_source["hypocenter"]
         .as_u64()
         .and_then(|index| usize::try_from(index).ok())

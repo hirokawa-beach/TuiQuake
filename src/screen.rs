@@ -60,11 +60,21 @@ impl Display {
 }
 
 #[derive(Default)]
+pub struct SixelPatch {
+    pub base: String,
+    pub row: usize,
+    pub col: usize,
+    pub graphic: String,
+}
+
+#[derive(Default)]
 pub struct Frame {
+    pub sixel_patch: Option<SixelPatch>,
     pub text: String,
     pub graphic: String,
     pub map_row: usize,
     pub map_col: usize,
+    pub sixel_size: Option<(usize, usize)>,
     pub map_view: Option<View>,
     pub reading_limit: usize,
 }

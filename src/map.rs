@@ -257,7 +257,7 @@ struct Edge {
 struct Shape {
     bounds: Bounds,
     first: (f64, f64),
-    edges: Vec<Edge>,
+    edges: Box<[Edge]>,
     area: f64,
 }
 
@@ -292,6 +292,12 @@ impl Shape {
 }
 
 type Polygons = Vec<Vec<Vec<[f64; 2]>>>;
+
+fn unpack<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    let json = miniz_oxide::inflate::decompress_to_vec_zlib(bytes)
+        .map_err(|_| "invalid embedded map data")?;
+    Ok(serde_json::from_slice(&json)?)
+}
 
 fn shapes(polygons: Polygons) -> Vec<Shape> {
     polygons
@@ -364,7 +370,7 @@ struct Extent {
 impl Atlas {
     pub fn load() -> Result<Self> {
         let regions: BTreeMap<String, (String, Polygons)> =
-            serde_json::from_str(include_str!("../data/regions.json"))?;
+            unpack(include_bytes!(concat!(env!("OUT_DIR"), "/regions.json.z")))?;
         let mut names = HashMap::new();
         let mut codes = HashMap::new();
         let regions: Vec<_> = regions
@@ -385,10 +391,14 @@ impl Atlas {
                     .and_then(Shape::label_position)
             })
             .collect();
-        let surroundings = shapes(serde_json::from_str(include_str!(
-            "../data/surroundings.json"
-        ))?);
-        let lakes = shapes(serde_json::from_str(include_str!("../data/lakes.json"))?);
+        let surroundings = shapes(unpack(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/surroundings.json.z"
+        )))?);
+        let lakes = shapes(unpack(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/lakes.json.z"
+        )))?);
         let (x1, y1) = project(Location {
             lon: 119.7,
             lat: 21.5,
@@ -930,9 +940,62 @@ impl Raster {
         }
     }
 
+    // Sixel cursor positions are in cells. Include both the erased and the
+    // new wavefront, and repaint every pixel inside the aligned rectangle.
+    pub fn changed_cells(
+        &self,
+        previous: &[Color],
+        (dx, dy): (usize, usize),
+    ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+        if self.pixels.len() != previous.len() || self.width == 0 {
+            return None;
+        }
+        let mut left = self.width;
+        let mut right = 0;
+        let mut top = self.height;
+        let mut bottom = 0;
+        for (y, (line, old)) in self
+            .pixels
+            .chunks_exact(self.width)
+            .zip(previous.chunks_exact(self.width))
+            .enumerate()
+        {
+            if line == old {
+                continue;
+            }
+            top = top.min(y);
+            bottom = y + 1;
+            if let Some(x) = line[..left].iter().zip(old).position(|(a, b)| a != b) {
+                left = x;
+            }
+            if let Some(x) = line[right..]
+                .iter()
+                .zip(&old[right..])
+                .rposition(|(a, b)| a != b)
+            {
+                right += x + 1;
+            }
+        }
+        if top == self.height {
+            return None;
+        }
+        let x = left / dx * dx..right.div_ceil(dx) * dx;
+        let y = top / dy * dy..bottom.div_ceil(dy) * dy;
+        (x.len() * y.len() < self.pixels.len()).then_some((x, y))
+    }
+
     pub fn sixel(&mut self, out: &mut String) {
+        self.sixel_region(out, 0..self.width, 0..self.height);
+    }
+
+    pub fn sixel_region(
+        &mut self,
+        out: &mut String,
+        x: std::ops::Range<usize>,
+        y: std::ops::Range<usize>,
+    ) {
         out.clear();
-        write!(out, "\x1bP7;1q\"1;1;{};{}", self.width, self.height).unwrap();
+        write!(out, "\x1bP7;1q\"1;1;{};{}", x.len(), y.len()).unwrap();
         let percent = |channel| (u16::from(channel) * 100 + 127) / 255;
         for (index, (r, g, b)) in PALETTE.into_iter().enumerate() {
             write!(
@@ -944,15 +1007,17 @@ impl Raster {
             )
             .unwrap();
         }
-        self.bands.resize(self.width, [0; PALETTE.len()]);
-        for (band, pixels) in self.pixels.chunks(self.width * 6).enumerate() {
+        self.bands.resize(x.len(), [0; PALETTE.len()]);
+        let rows = &self.pixels[y.start * self.width..y.end * self.width];
+        for (band, pixels) in rows.chunks(self.width * 6).enumerate() {
             if band > 0 {
                 out.push('-');
             }
             self.bands.fill([0; PALETTE.len()]);
             let mut last = [0; PALETTE.len()];
             for (row, line) in pixels.chunks(self.width).enumerate() {
-                for (x, (&color, masks)) in line.iter().zip(&mut self.bands).enumerate() {
+                for (x, (&color, masks)) in line[x.clone()].iter().zip(&mut self.bands).enumerate()
+                {
                     masks[color as usize] |= 1 << row;
                     last[color as usize] = last[color as usize].max(x + 1);
                 }
@@ -1020,6 +1085,29 @@ pub fn plain(color: Color) -> char {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sixel_crop_includes_erased_pixels_and_partial_bands() {
+        let mut raster = Raster::default();
+        raster.resize(40, 60);
+        let mut old = raster.pixels.clone();
+        assert_eq!(raster.changed_cells(&old, (10, 20)), None);
+        old[21 * 40 + 11] = LAND;
+        raster.pixels[39 * 40 + 29] = LAND;
+        let (x, y) = raster.changed_cells(&old, (10, 20)).unwrap();
+        assert_eq!((x.clone(), y.clone()), (10..30, 20..40));
+        let mut cropped = String::new();
+        raster.sixel_region(&mut cropped, x, y);
+        let mut expected = Raster::default();
+        expected.resize(20, 20);
+        expected.pixels[399] = LAND;
+        let mut full = String::new();
+        expected.sixel(&mut full);
+        assert_eq!(cropped, full);
+        old[0] = LAND;
+        raster.pixels[2399] = LAND;
+        assert_eq!(raster.changed_cells(&old, (10, 20)), None);
+    }
+
     use super::*;
 
     #[test]

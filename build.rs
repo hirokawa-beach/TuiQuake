@@ -37,6 +37,13 @@ fn main() {
             }
         }
     }
+    let out = env::var_os("OUT_DIR").unwrap();
+    for name in ["regions.json", "surroundings.json", "lakes.json"] {
+        let json = std::fs::read(Path::new("data").join(name)).expect("read map data");
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(&json, 9);
+        std::fs::write(Path::new(&out).join(format!("{name}.z")), packed).expect("write map data");
+    }
+
     let hash = Path::new(".git")
         .exists()
         .then(|| git(&["rev-parse", "--short=12", "HEAD"]))

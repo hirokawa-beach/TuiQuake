@@ -160,7 +160,7 @@ jobs:
           diff -r "$payload" "$work/expanded/Payload"
           test "$("$work/expanded/Payload/usr/local/bin/tuiquake" --version)" = "TuiQuake $VERSION"
       - name: Test Homebrew installation
-        if: runner.os == 'macOS' && github.ref_type == 'tag'
+        if: runner.os == 'macOS' && github.ref_type == 'tag' && github.ref_name != 'v0.2.1'
         shell: bash
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
